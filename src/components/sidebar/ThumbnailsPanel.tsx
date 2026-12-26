@@ -12,6 +12,7 @@ import { settings, useSettings } from "../../settings/store";
 import { openDialog, toast } from "../../state/ui";
 import type { Thumbnail } from "../../document/thumbnails";
 import { toAppError } from "../../lib/errors";
+import { editPageLabel } from "../../document/navigationEdits";
 
 const LABEL_H = 22;
 const GAP = 14;
@@ -45,6 +46,7 @@ function ThumbItem({
   const [thumb, setThumb] = useState<Thumbnail | null>(() => c.thumbnails.peek(page));
   const rotation = useDocState(c, (s) => s.rotation, 0);
   const version = useDocState(c, (s) => s.layoutVersion, 0);
+  const docVersion = useDocState(c, (s) => s.docVersion, 0);
   useEffect(() => {
     let alive = true;
     const cached = c.thumbnails.peek(page);
@@ -57,7 +59,7 @@ function ThumbItem({
     return () => {
       alive = false;
     };
-  }, [c, page, rotation, version]);
+  }, [c, page, rotation, version, docVersion]);
 
   // Fit the thumbnail inside the slot keeping its own aspect ratio.
   let w = width;
@@ -89,6 +91,7 @@ function ThumbItem({
 export function ThumbnailsPanel({ c }: { c: DocumentController }) {
   const t = useT();
   const numPages = useDocState(c, (s) => s.numPages, 0);
+  const docVersion = useDocState(c, (s) => s.docVersion, 0);
   const page = useDocState(c, (s) => s.page, 1);
   const pageSize = useDocState(c, (s) => s.pageSize, null);
   const size = useSettings((s) => s.settings.ui.thumbnailSize);
@@ -103,14 +106,18 @@ export function ThumbnailsPanel({ c }: { c: DocumentController }) {
   const [, setLabelsTick] = useState(0);
 
   useEffect(() => {
+    let alive = true;
+    setSelected(new Set());
     c.pdf
       ?.getPageLabels()
       .then((labels) => {
+        if (!alive) return;
         labelsRef.current = labels;
         setLabelsTick((n) => n + 1);
       })
       .catch(() => undefined);
-  }, [c, numPages]);
+    return () => { alive = false; };
+  }, [c, docVersion]);
 
   const width = Math.round(132 * size);
   const aspect = pageSize ? pageSize[1] / pageSize[0] : 1.414;
@@ -245,6 +252,7 @@ export function ThumbnailsPanel({ c }: { c: DocumentController }) {
         onSelect: () => void runOps(() => c.applyPageOps([{ op: "duplicate", pages: idx, at: Math.max(...pages) }], [], t("organize.duplicate"))),
       },
       { type: "item", label: t("organize.replace"), disabled: !canAssemble, onSelect: () => void openDialog("replacePages", { tabId: c.tabId, pages }) },
+      { type: "item", label: t("pageEdit.label"), disabled: !canAssemble || pages.length !== 1, onSelect: () => void editPageLabel(c, pages[0]) },
       {
         type: "item",
         label: t("cmd.page.insertBlank"),

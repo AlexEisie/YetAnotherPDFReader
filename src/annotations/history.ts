@@ -1,15 +1,17 @@
 /**
  * Undo / redo history of a document.
  *
- * Two command types exist:
+ * Command types:
  * * `annotations` — a list of `{ id, before, after }` replacements on the annotation model
  *   (add: before = null, delete: after = null). Consecutive commands with the same `mergeKey`
  *   (e.g. dragging an opacity slider, typing in a note) are merged into one undo step.
+ * * `deletion` — a logical view of the current bytes, with remapped annotations.
  * * `base` — a structural page operation that replaced the underlying PDF bytes. It stores the
  *   complete model state before and after so it can be swapped back exactly.
  */
 import type { Annotation } from "./model";
 import type { InfoUpdate } from "./dto";
+import type { DeletionState } from "../document/pageDeletion";
 
 export interface Change {
   id: string;
@@ -24,6 +26,7 @@ export interface ModelSnapshot {
 
 export interface BaseState {
   bytes: Uint8Array;
+  deleted?: number[];
   model: ModelSnapshot;
   /** Pending metadata overrides relative to these bytes. */
   info: InfoUpdate | null;
@@ -52,7 +55,13 @@ export interface BaseCommand extends CommandBase {
   after: BaseState;
 }
 
-export type Command = AnnotationCommand | BaseCommand;
+interface DeletionCommand extends CommandBase {
+  type: "deletion";
+  before: DeletionState;
+  after: DeletionState;
+}
+
+export type Command = AnnotationCommand | BaseCommand | DeletionCommand;
 
 const MAX_COMMANDS = 1000;
 /** Base commands hold whole documents in memory; keep only the most recent few. */
@@ -130,6 +139,10 @@ export class History {
 
   pushBase(label: string, before: BaseState, after: BaseState): void {
     this.push({ type: "base", seq: ++this.seq, label, time: Date.now(), before, after });
+  }
+
+  pushDeletion(label: string, before: DeletionState, after: DeletionState): void {
+    this.push({ type: "deletion", seq: ++this.seq, label, time: Date.now(), before, after });
   }
 
   private push(cmd: Command) {

@@ -4,7 +4,12 @@
 
 ## 简体中文
 
-### 未发布
+### v0.4.2 — 删页提速、书签与页面标签
+
+- 修复 [#1](https://github.com/AlexEisie/YetAnotherPDFReader/issues/1) 中的删页问题。连续删页、撤销和重做复用已打开的 PDF。删页后显示下一页，删到文档末尾时显示最后一页。
+- 指向已删页面的书签会一起删除。仍有目标的子书签提升一级，其他页面的标签和批注跟随页面。
+- 普通 PDF 删页后保存会清理不再引用的资源。共享图片、字体等会保留，文件能缩小多少取决于内容。加密或带数字签名的 PDF 仍增量保存，旧内容可能留在文件中。
+- 在书签栏为当前页添加书签，悬停点铅笔或按 `F2` 重命名。右键单个缩略图可编辑页面标签，留空恢复为实际页码。
 
 - **macOS Intel 版本**：Intel 芯片的 Mac 改为在运行时加载官方 ONNX Runtime，提供 Intel 版 dmg。
 - **Linux ARM64 版本**：提供 ARM64 的 deb、rpm 和 AppImage（树莓派 4/5 的 64 位系统等）。
@@ -73,7 +78,12 @@
 
 ## English
 
-### Unreleased
+### v0.4.2 — Faster page deletion, bookmarks and page labels
+
+- Fixed page deletion issues reported in [#1](https://github.com/AlexEisie/YetAnotherPDFReader/issues/1). Delete, undo and redo reuse the open PDF. The viewer moves to the next page or the new last page.
+- Bookmarks targeting deleted pages are removed. Surviving child bookmarks move up one level. Labels and comments stay with their pages.
+- Saving after deletion reclaims unreferenced resources. The space saved depends on shared images, fonts and other content. Encrypted or digitally signed documents still use incremental updates and can retain earlier content.
+- Add a bookmark for the current page in the sidebar. Click the pencil or press `F2` to rename a bookmark. Right-click a single thumbnail to edit its page label. Clear the label to restore the page number.
 
 - **macOS Intel build**: Intel Macs load the official ONNX Runtime at run time; an Intel DMG is provided.
 - **Linux ARM64 builds**: deb, rpm and AppImage for ARM64 (64-bit Raspberry Pi 4/5 systems and more).

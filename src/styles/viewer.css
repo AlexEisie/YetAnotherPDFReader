@@ -222,6 +222,8 @@
 .outline-row .title { flex: 1; min-width: 0; word-break: break-word; padding-top: 1px; }
 .outline-row .title.bold { font-weight: 600; }
 .outline-row .title.italic { font-style: italic; }
+.outline-row .rename-bookmark { opacity: 0; width: 18px; height: 18px; }
+.outline-row:hover .rename-bookmark, .outline-row:focus-within .rename-bookmark, .outline-row.focused .rename-bookmark { opacity: 1; }
 .outline-row mark { background: color-mix(in srgb, var(--accent) 30%, transparent); color: inherit; border-radius: 2px; }
 
 .panel-toolbar { display: flex; align-items: center; gap: 4px; padding: 6px 8px; border-bottom: 1px solid var(--border); }

@@ -105,6 +105,8 @@ export interface InfoUpdate {
 }
 
 export interface DocumentChanges {
+  /** Original zero-based indices, removed before applying the annotation diff. */
+  deletedPages?: number[];
   annotations: AnnotationChanges;
   info?: InfoUpdate | null;
   cjkHint?: string | null;
@@ -130,6 +132,9 @@ export interface ExistingAnnotation {
 export type PageOp =
   | { op: "rotate"; pages: number[]; delta: number }
   | { op: "delete"; pages: number[] }
+  | { op: "setPageLabel"; page: number; label: string }
+  | { op: "addBookmark"; page: number; title: string }
+  | { op: "renameBookmark"; path: number[]; title: string }
   | { op: "reorder"; order: number[] }
   | { op: "insertBlank"; at: number; count: number; width: number; height: number }
   | { op: "insertFromBlob"; at: number; blob: number; password?: string | null; pages?: number[] | null }

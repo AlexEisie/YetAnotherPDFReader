@@ -182,10 +182,29 @@ def make_scanned():
     doc.save(os.path.join(OUT, "scanned.pdf"), garbage=3, deflate=True)
 
 
+def make_delete_sample():
+    """Each page has a unique, incompressible image so stale resources are measurable."""
+    import random
+
+    rng = random.Random(1)
+    doc = fitz.open()
+    for n in range(1, 19):
+        page = doc.new_page()
+        page.insert_text((40, 60), f"Original page {n}", fontsize=24)
+        pix = fitz.Pixmap(fitz.csRGB, 400, 400, rng.randbytes(400 * 400 * 3), False)
+        page.insert_image(fitz.Rect(40, 90, 440, 490), pixmap=pix)
+    doc[5].add_text_annot((40, 530), "Keep on page six")
+    doc[4].add_text_annot((40, 530), "Delete with page five")
+    doc.set_toc([[1, "First", 1], [1, "Deleted", 5], [2, "Keep child", 6], [1, "Last", 18]])
+    doc.set_page_labels([{"startpage": 0, "style": "D", "prefix": "P-"}])
+    doc.save(os.path.join(OUT, "deletion.pdf"))
+
+
 if __name__ == "__main__":
     os.makedirs(OUT, exist_ok=True)
     make_main()
     make_large(int(sys.argv[1]) if len(sys.argv) > 1 else 300)
     make_encrypted()
     make_scanned()
+    make_delete_sample()
     print("samples written to", os.path.abspath(OUT))

@@ -11,9 +11,8 @@
 //! * password protection (AES-256),
 //! * page extraction into a new document.
 //!
-//! All edits of existing files are written as **incremental updates**: the original bytes are
-//! preserved verbatim and the changed objects are appended. This keeps digital signatures of
-//! earlier revisions intact and makes saving fast even for very large documents.
+//! Most edits append an incremental update. Deletions compact unsigned, unencrypted
+//! documents to reclaim resources. Changing password protection requires a full rewrite.
 
 mod annotations;
 mod appearance;
@@ -28,7 +27,9 @@ mod imaging;
 mod info;
 mod load;
 mod objects;
+mod outline;
 mod page_edit;
+mod page_labels;
 mod page_ops;
 mod page_tools;
 mod pages;
@@ -58,10 +59,16 @@ pub fn apply_document_changes(
     blobs: &[&[u8]],
 ) -> Result<Vec<u8>> {
     let info = changes.info.as_ref().filter(|info| !info.is_empty());
-    if changes.annotations.is_empty() && info.is_none() {
+    if changes.deleted_pages.is_empty() && changes.annotations.is_empty() && info.is_none() {
         return Ok(input.to_vec());
     }
-    let mut rev = Revision::open(input, password, Streams::Drop)?;
+    let mut rev = if changes.deleted_pages.is_empty() {
+        Revision::open(input, password, Streams::Drop)?
+    } else {
+        let mut rev = Revision::for_deletion(input, password)?;
+        page_ops::apply(&mut rev, &[PageOp::Delete { pages: changes.deleted_pages.clone() }], &[])?;
+        rev
+    };
     let now = changes
         .mod_date
         .as_deref()
@@ -86,7 +93,11 @@ pub fn apply_page_ops(
     if ops.is_empty() {
         return Ok(input.to_vec());
     }
-    let mut rev = Revision::open(input, password, Streams::Drop)?;
+    let mut rev = if ops.iter().any(|op| matches!(op, PageOp::Delete { pages } if !pages.is_empty())) {
+        Revision::for_deletion(input, password)?
+    } else {
+        Revision::open(input, password, Streams::Drop)?
+    };
     page_ops::apply(&mut rev, ops, blobs)?;
     info::apply(&mut rev, None, &pdf_date_now())?;
     rev.save()

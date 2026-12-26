@@ -255,7 +255,7 @@ fn page_ops_on_object_stream_documents() {
         &[],
     )
     .unwrap();
-    assert!(out.starts_with(&sample.bytes));
+    assert!(!out.starts_with(&sample.bytes), "deletion must reclaim the previous revision");
     std::fs::write(output_dir().join("page_ops_objstm.pdf"), &out).unwrap();
     assert_eq!(markers(&out, None), vec!["PAGE-C", "PAGE-A", ""]);
     let doc = load(&out, None);

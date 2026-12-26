@@ -82,5 +82,5 @@ function depth(items: Record<string, Annotation>, a: Annotation): number {
 }
 
 export function countChanges(c: DocumentChanges): number {
-  return c.annotations.add.length + c.annotations.modify.length + c.annotations.delete.length + (c.info ? 1 : 0);
+  return c.annotations.add.length + c.annotations.modify.length + c.annotations.delete.length + (c.info ? 1 : 0) + (c.deletedPages?.length ?? 0);
 }

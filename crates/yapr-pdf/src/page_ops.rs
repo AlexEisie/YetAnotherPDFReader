@@ -1,5 +1,4 @@
-//! Structural page operations (rotate, delete, reorder, insert), written as an incremental
-//! update.
+//! Structural page operations (rotate, delete, reorder, insert) and page navigation.
 //!
 //! Operations are applied to an in-memory page list. When the structure changes, the page
 //! tree is rebuilt as one flat `/Pages` node that reuses the root's object id: inherited
@@ -13,7 +12,7 @@ use crate::dto::PageOp;
 use crate::error::{PdfError, Result};
 use crate::load::{load_document, Revision, Streams};
 use crate::objects::{num_array, ObjectSource};
-use crate::{page_tools, text_layer, watermark};
+use crate::{outline, page_labels, page_tools, text_layer, watermark};
 use crate::pages::{
     collect_pages, inherited, normalize_rotation, page_rotation, root_pages_id, PageRef,
     DEFAULT_MEDIA_BOX, INHERITABLE,
@@ -32,6 +31,11 @@ fn invalid(message: impl Into<String>) -> PdfError {
 pub fn apply(rev: &mut Revision, ops: &[PageOp], blobs: &[&[u8]]) -> Result<bool> {
     let root = root_pages_id(&*rev, rev.trailer())?;
     let mut pages = collect_pages(&*rev, root);
+    let original: Vec<_> = pages.iter().map(|p| p.id).collect();
+    let catalog = rev.trailer().get(b"Root").and_then(Object::as_reference)
+        .map_err(|_| PdfError::Parse("missing catalog reference".into()))?;
+    let mut removed = HashSet::new();
+    let mut labels = HashMap::new();
     let mut structural = false;
     for op in ops {
         match op {
@@ -39,7 +43,22 @@ pub fn apply(rev: &mut Revision, ops: &[PageOp], blobs: &[&[u8]]) -> Result<bool
                 pages: selected,
                 delta,
             } => rotate(rev, &pages, selected, *delta)?,
-            PageOp::Delete { pages: selected } => pages = delete(pages, selected)?,
+            PageOp::Delete { pages: selected } => {
+                pages = delete(pages, selected, &mut removed)?;
+            }
+            PageOp::SetPageLabel { page, label } => {
+                labels.insert(pages[check_index(&pages, *page)?].id, label.clone());
+                continue;
+            }
+            PageOp::AddBookmark { page, title } => {
+                let id = pages[check_index(&pages, *page)?].id;
+                outline::add(rev, catalog, id, title)?;
+                continue;
+            }
+            PageOp::RenameBookmark { path, title } => {
+                outline::rename(rev, catalog, path, title)?;
+                continue;
+            }
             PageOp::Reorder { order } => pages = reorder(pages, order)?,
             PageOp::InsertBlank {
                 at,
@@ -95,6 +114,18 @@ pub fn apply(rev: &mut Revision, ops: &[PageOp], blobs: &[&[u8]]) -> Result<bool
     if structural {
         rebuild_tree(rev, root, &pages)?;
     }
+    if structural || !labels.is_empty() {
+        page_labels::update(rev, catalog, &original, &pages, &labels)?;
+    }
+    if !removed.is_empty() {
+        for page in &pages {
+            removed.remove(&page.id);
+        }
+        outline::prune(rev, catalog, &original, &removed)?;
+        for id in removed {
+            rev.set(id, Object::Null);
+        }
+    }
     Ok(!ops.is_empty())
 }
 
@@ -142,7 +173,7 @@ fn rotate(rev: &mut Revision, pages: &[PageRef], selected: &[u32], delta: i32) -
     Ok(())
 }
 
-fn delete(pages: Vec<PageRef>, selected: &[u32]) -> Result<Vec<PageRef>> {
+fn delete(pages: Vec<PageRef>, selected: &[u32], removed: &mut HashSet<ObjectId>) -> Result<Vec<PageRef>> {
     let remove: HashSet<usize> = selected
         .iter()
         .map(|&i| check_index(&pages, i))
@@ -150,6 +181,7 @@ fn delete(pages: Vec<PageRef>, selected: &[u32]) -> Result<Vec<PageRef>> {
     if remove.len() == pages.len() {
         return Err(invalid("cannot delete every page of the document"));
     }
+    removed.extend(remove.iter().map(|&i| pages[i].id));
     Ok(pages
         .into_iter()
         .enumerate()

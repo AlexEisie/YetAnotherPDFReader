@@ -75,7 +75,7 @@ Get the latest version from [Releases](https://github.com/AlexEisie/YetAnotherPD
 | :-: | --- | --- |
 | 🪶 | **Really lightweight** | ~15 MB installer (about 10 MB of it is the offline OCR engine), quick start-up, small memory footprint. Files above a configurable size are read from disk in 1 MB ranges, so even documents of several hundred MB open instantly |
 | 🔒 | **Offline and private** | No account, no ads, no telemetry. The only network access is the optional update check (GitHub only, off by default). Web links in documents ask before opening by default |
-| 🛡️ | **Safe saving** | Changes are written as an *incremental update*: the original bytes are kept intact, so **existing digital signatures stay valid**. Files are written to a temporary file and atomically swapped in, with an optional `.bak` copy; unsaved comments can be recovered after a crash |
+| 🛡️ | **Safe saving** | Comments use incremental updates. Saving after page deletion reclaims unused resources in ordinary PDFs. Files are written to a temporary file and atomically swapped in, with an optional `.bak` copy. Unsaved comments can be recovered after a crash |
 | ✍️ | **Full commenting, free** | Highlights, sticky notes, shapes, stamps, signatures and text boxes — and **comments already in the file can be edited too** |
 | 🗂️ | **Page organizer, free** | Select, drag to reorder, rotate, flip, duplicate, replace and delete in a large thumbnail grid; **combine several PDFs and pictures at once**, or drop them from Explorer straight between pages; split documents by page count or ranges; text or picture watermarks. Every step can be undone |
 | 🔎 | **Offline OCR** | PaddleOCR PP-OCRv6 recognises Chinese and English accurately and fast (~0.2 s per page), entirely on your computer. Recognise a region and copy its text, or make a whole scan searchable and selectable without changing how it looks |
@@ -168,6 +168,8 @@ Get the latest version from [Releases](https://github.com/AlexEisie/YetAnotherPD
 | **Combine files** | Pick several PDFs and pictures (JPG, PNG, WebP, GIF, BMP), reorder them and choose page ranges per PDF; pictures keep their own size or fit A4, Letter or the current page with a margin, in matching orientation. JPEG photos are embedded unchanged and turned upright (EXIF). Or drop files from Explorer between two pages |
 | **Rotate and flip** | Rotate selected or all pages clockwise, counterclockwise or 180°; mirror pages horizontally or vertically, with comments moved along |
 | **Duplicate, replace, delete, extract** | Duplicate pages (with comments), replace pages by other PDFs or pictures, delete, extract to a new file |
+| **Repeated deletion** | Continue on the next or new last page. Bookmarks targeting deleted pages are removed while surviving child bookmarks are kept. Undo and redo are supported |
+| **Bookmarks and page labels** | Bookmark the current page from the sidebar. Click the pencil or press `F2` to rename a bookmark. Right-click one thumbnail to edit its label or clear it to restore the page number |
 | **Split documents** | Every N pages, into N files or custom ranges, with a preview of the file names and a choice of folder |
 | **Watermarks** | Text (CJK, several lines, bold, colour) or picture; opacity, angle, nine positions or tiled, above or behind the content; live preview and remembered settings |
 | **Text recognition (OCR)** | *Recognize Text in Region* (`Ctrl+Alt+T`): drag over text, then check, edit and copy the result. *Recognize Text (OCR)…*: add an invisible text layer to the whole document or chosen pages so scans can be searched, selected and copied; pages with text are skipped by default, with progress and cancel. Scanned documents are detected on opening. Research and benchmark: [docs/ocr.md](docs/ocr.md#english) |
@@ -268,7 +270,7 @@ flowchart LR
     Sess --> Disk
 ```
 
-**Saving** — every save is computed as a diff against the original file and appended as an incremental update:
+**Saving** uses an incremental update or a full rewrite depending on the type of edit.
 
 ```mermaid
 sequenceDiagram
@@ -279,7 +281,7 @@ sequenceDiagram
     U->>F: Ctrl+S
     F->>F: Diff against the original comments (added / changed / removed)
     F->>R: Original bytes + diff (binary frame)
-    R->>R: Build appearance streams, append an incremental update
+    R->>R: Apply deletions and comments, reclaim unused resources when appropriate
     R->>D: Write a temp file, then swap atomically (optional .bak)
     R-->>F: New file info
     F-->>U: "All changes saved" — undo history is kept
@@ -289,8 +291,8 @@ Design notes:
 
 - **Rendering** is done by pdf.js in a single shared worker. Files above a configurable size are streamed from disk in 1 MB ranges; background tabs release their render caches after a delay.
 - **Comments** live in an in-memory model. Comments stored in the file are read by the Rust core; when one is modified, the app hides pdf.js' rendering of it and draws its own.
-- **Saving** is always a diff against the original bytes, written by Rust as an incremental update, so the original content and digital signatures stay intact.
-- **Page operations** rebuild the document in Rust and keep the previous bytes, so they can be undone.
+- **Saving** normally uses incremental updates. After page deletion the writer removes unreferenced resources but keeps shared fonts and images. Encrypted or digitally signed files still use incremental updates and may retain deleted content. Page deletion is unsuitable for secure redaction.
+- **Page operations** can be undone. Repeated deletions use an in-memory page map until a save, print, PDF export or other page edit needs the updated PDF.
 - **Snapshots** re-render the region from the PDF and hand the pixels to Rust, which writes them to the system clipboard — avoiding the WebView clipboard's user-activation limits.
 
 <details>
@@ -357,6 +359,7 @@ cargo clippy --all-targets       # lints
 node scripts/e2e-tauri.mjs       # end-to-end: drives the real app, verifies the written PDF and the clipboard
 npm run test:ui                  # UI smoke test with screenshots
 npm run test:editing             # end-to-end: organizer, combining pictures and PDFs, watermarks, encryption
+npm run test:delete              # real app deletion, bookmarks, page labels, undo, redo and file size
 npm run test:ocr                 # end-to-end: scan suggestion, region and document OCR, find and save
 npm run test:help                # end-to-end: user guide and update check (faked new release, skipping, network errors)
 npm run test:release             # release build smoke test

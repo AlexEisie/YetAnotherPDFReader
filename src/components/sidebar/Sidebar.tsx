@@ -55,6 +55,7 @@ function Resizer({ value, setting, min, max, invert }: { value: number; setting:
 export function Sidebar({ c }: { c: DocumentController }) {
   const t = useT();
   const panel = useDocState(c, (s) => s.sidebarPanel, "thumbnails");
+  const docVersion = useDocState(c, (s) => s.docVersion, 0);
   const attachmentCount = useDocState(c, (s) => s.attachmentCount, 0);
   const hasLayers = useDocState(c, (s) => s.hasLayers, false);
   const width = useSettings((s) => s.settings.ui.sidebarWidth);
@@ -80,7 +81,7 @@ export function Sidebar({ c }: { c: DocumentController }) {
       body = <LayersPanel c={c} />;
       break;
     case "search":
-      body = <SearchPanel c={c} />;
+      body = <SearchPanel key={docVersion} c={c} />;
       break;
     default:
       body = <ThumbnailsPanel c={c} />;

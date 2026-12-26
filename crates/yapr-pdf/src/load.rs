@@ -1,5 +1,7 @@
 //! Loading documents (passwords, memory-saving filter) and writing incremental revisions.
 
+use std::collections::HashSet;
+
 use lopdf::xref::XrefType;
 use lopdf::{Dictionary, Document, IncrementalDocument, LoadOptions, Object, ObjectId};
 
@@ -76,6 +78,8 @@ fn header_offset(input: &[u8]) -> usize {
 /// A pending incremental update of an existing document.
 pub struct Revision {
     inc: IncrementalDocument,
+    /// For ordinary page deletions the entire document lives in new_document.
+    compact: bool,
     /// Bytes before the `%PDF-` header; offsets inside the file are relative to the header.
     prefix: Vec<u8>,
     streams: Streams,
@@ -87,12 +91,57 @@ impl Revision {
     pub fn open(input: &[u8], password: Option<&str>, streams: Streams) -> Result<Self> {
         let (prefix, body) = input.split_at(header_offset(input));
         let doc = load_document(body, password, streams)?;
+        Ok(Self::incremental(prefix, body, doc, password, streams))
+    }
+
+    /// Retain streams for a single full save, except where the original bytes
+    /// must stay intact (digital signatures or the existing security handler).
+    pub fn for_deletion(input: &[u8], password: Option<&str>) -> Result<Self> {
+        let (prefix, body) = input.split_at(header_offset(input));
+        let doc = load_document(body, password, Streams::Keep)?;
+        if doc.encryption_state.is_some()
+            || doc.objects.values().any(|o| {
+                o.as_dict().is_ok_and(|d| {
+                    d.has(b"ByteRange")
+                        || d.has_type(b"Sig")
+                        || d.has_type(b"DocTimeStamp")
+                        || (doc.get_name(d, b"FT") == Some(b"Sig") && d.has(b"V"))
+                })
+            })
+        {
+            return Ok(Self::incremental(
+                prefix,
+                body,
+                doc,
+                password,
+                Streams::Keep,
+            ));
+        }
+        let mut inc = IncrementalDocument::new();
+        inc.new_document = doc;
         Ok(Self {
+            inc,
+            compact: true,
+            prefix: Vec::new(),
+            streams: Streams::Keep,
+            password: None,
+        })
+    }
+
+    fn incremental(
+        prefix: &[u8],
+        body: &[u8],
+        doc: Document,
+        password: Option<&str>,
+        streams: Streams,
+    ) -> Self {
+        Self {
             inc: IncrementalDocument::create_from(body.to_vec(), doc),
+            compact: false,
             prefix: prefix.to_vec(),
             streams,
             password: password.map(str::to_string),
-        })
+        }
     }
 
     /// The document as it was loaded.
@@ -159,6 +208,9 @@ impl Revision {
 
     /// Serialise the original bytes followed by the appended revision.
     pub fn save(mut self) -> Result<Vec<u8>> {
+        if self.compact {
+            return save_compact(self.inc.new_document);
+        }
         let xref_type = self.prev().reference_table.cross_reference_type;
         sanitize_trailer(&mut self.inc.new_document.trailer, xref_type);
         if self.prev().xref_start == 0 {
@@ -195,6 +247,41 @@ impl Revision {
             .map_err(|e| PdfError::Write(e.to_string()))?;
         Ok(out)
     }
+}
+
+/// Walk only reachable objects. A hash set avoids quadratic work on large scans.
+/// Removed page objects have been set to null so a stale link, structure element
+/// or named destination cannot keep all of that page's images and streams alive.
+fn save_compact(mut doc: Document) -> Result<Vec<u8>> {
+    fn visit(object: &Object, pending: &mut Vec<ObjectId>) {
+        match object {
+            Object::Reference(id) => pending.push(*id),
+            Object::Array(items) => items.iter().for_each(|o| visit(o, pending)),
+            Object::Dictionary(d) => d.iter().for_each(|(_, o)| visit(o, pending)),
+            Object::Stream(s) => s.dict.iter().for_each(|(_, o)| visit(o, pending)),
+            _ => {}
+        }
+    }
+    doc.trailer.remove(b"Prev");
+    sanitize_trailer(&mut doc.trailer, XrefType::CrossReferenceTable);
+    let mut pending = Vec::new();
+    let mut seen = HashSet::new();
+    for (_, value) in doc.trailer.iter() {
+        visit(value, &mut pending);
+    }
+    while let Some(id) = pending.pop() {
+        if seen.insert(id) {
+            if let Some(object) = doc.objects.get(&id) {
+                visit(object, &mut pending);
+            }
+        }
+    }
+    doc.objects.retain(|id, _| seen.contains(id));
+    doc.max_id = doc.objects.keys().next_back().map_or(0, |id| id.0);
+    let mut out = Vec::new();
+    doc.save_to(&mut out)
+        .map_err(|e| PdfError::Write(e.to_string()))?;
+    Ok(out)
 }
 
 impl ObjectSource for Revision {

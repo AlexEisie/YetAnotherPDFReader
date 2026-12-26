@@ -27,6 +27,7 @@ import {
 import type { DocumentController } from "../../document/DocumentController";
 import { ThumbnailService, type Thumbnail } from "../../document/thumbnails";
 import { orderMoving } from "../../document/pageEditing";
+import { editPageLabel } from "../../document/navigationEdits";
 import { useDocState } from "../../hooks/useDoc";
 import { useT } from "../../i18n";
 import { toAppError } from "../../lib/errors";
@@ -184,13 +185,16 @@ export function OrganizeView({ c }: { c: DocumentController }) {
   }, [c, docVersion]);
 
   useEffect(() => {
+    let alive = true;
     c.pdf
       ?.getPageLabels()
       .then((labels) => {
+        if (!alive) return;
         labelsRef.current = labels;
         setTick((n) => n + 1);
       })
       .catch(() => undefined);
+    return () => { alive = false; };
   }, [c, docVersion]);
 
   // Drop selections that no longer exist (pages deleted, undo, …).
@@ -327,7 +331,7 @@ export function OrganizeView({ c }: { c: DocumentController }) {
       toast("success", t("organize.deleted", { count: pages.length }), {
         action: { label: t("cmd.edit.undo"), run: () => void c.undo() },
       });
-    }, () => []);
+    }, () => [c.state.page]);
   };
 
   const move = (pages: number[], gap: number) => {
@@ -371,6 +375,7 @@ export function OrganizeView({ c }: { c: DocumentController }) {
     { type: "submenu", label: t("organize.insertAfter"), disabled: !canEdit, items: insertEntries(pages[pages.length - 1]) },
     { type: "item", label: t("organize.duplicate"), icon: Copy, keys: "Ctrl+D", disabled: !canEdit, onSelect: () => duplicate(pages) },
     { type: "item", label: t("organize.replace"), icon: Replace, disabled: !canEdit, onSelect: () => void openDialog("replacePages", { tabId: c.tabId, pages }) },
+    { type: "item", label: t("pageEdit.label"), disabled: !canEdit || pages.length !== 1, onSelect: () => void editPageLabel(c, pages[0]) },
     { type: "item", label: t("cmd.page.extract"), icon: FileOutput, onSelect: () => void openDialog("pageOps", { tabId: c.tabId, mode: "extract", pages }) },
     { type: "item", label: t("watermark.title"), icon: Droplets, disabled: !canEdit, onSelect: () => void openDialog("watermark", { tabId: c.tabId, pages }) },
     { type: "separator" },

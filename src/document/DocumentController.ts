@@ -39,7 +39,8 @@ import {
   type AnnotationStore,
 } from "../annotations/store";
 import { fromExisting, kindLabelKey, newId, nowIso, type Annotation } from "../annotations/model";
-import { serializeChanges } from "../annotations/serialize";
+import { countChanges, serializeChanges } from "../annotations/serialize";
+import { planDeletion, remainingPages, type DeletionState } from "./pageDeletion";
 import type { DocumentFont, InfoUpdate, PageOp, SecurityInfo, SecuritySettings } from "../annotations/dto";
 import type { PlacementPayload, ToolId } from "../annotations/tools";
 import { isMarkupTool, createStyled } from "../annotations/tools";
@@ -209,6 +210,9 @@ export class DocumentController {
   readonly thumbnails: ThumbnailService;
 
   pdf: PDFDocumentProxy | null = null;
+  private sourcePdf: PDFDocumentProxy | null = null;
+  private deletedPages: number[] = [];
+  private annotationLoad: Promise<void> | null = null;
   viewer: (PDFViewer & ViewerLike) | null = null;
   eventBus: EventBus | null = null;
   linkService: PDFLinkService | null = null;
@@ -369,8 +373,10 @@ export class DocumentController {
     });
   }
 
-  private async attachDocument(loaded: LoadedDocument): Promise<void> {
-    const pdf = loaded.pdf;
+  private async attachDocument(loaded: LoadedDocument, deleted: number[] = []): Promise<void> {
+    this.sourcePdf = loaded.pdf;
+    this.deletedPages = deleted;
+    const pdf = remainingPages(loaded.pdf, deleted);
     this.pdf = pdf;
     this.loadingTask = loaded.task;
     this.password = loaded.password;
@@ -421,6 +427,10 @@ export class DocumentController {
 
     this.set({
       numPages: pdf.numPages,
+      page: Math.min(this.pendingRestore?.page ?? 1, pdf.numPages),
+      pageLabel: null,
+      hasPageLabels: false,
+      pageSize: null,
       docVersion: this.state.docVersion + 1,
       permissions: perms,
       streamed: loaded.streamed,
@@ -445,7 +455,8 @@ export class DocumentController {
         .getState()
         .addRecent({ path: info.path, name: info.fileName, pages: pdf.numPages, thumb }, s.general.recentCount);
     });
-    await this.loadFileAnnotations();
+    this.annotationLoad = this.loadFileAnnotations();
+    await this.annotationLoad;
     await this.checkRecovery();
     this.startRecoveryTimer();
     void this.suggestOcr();
@@ -572,13 +583,15 @@ export class DocumentController {
   private teardownViewer() {
     if (this.viewer) {
       this.saveViewState();
-      // Aborting detaches every listener and observer of the viewer. We deliberately do not call
-      // `setDocument(null)`: it empties the page list while pdf.js' background page
-      // initialisation is still resolving, which then throws inside pdf.js. Cancelling the
-      // render tasks is enough; the old viewer is garbage once its promises settle.
       this.viewerAbort?.abort();
       try {
-        (this.viewer as unknown as { _cancelRendering(): void })._cancelRendering();
+        // Invalidate the viewer before a pending first page can append stale DOM
+        // into the next viewer. This also removes pdf.js' document-level copy listener.
+        // pdf.js 6.4 still indexes _pages in outstanding background getPage callbacks.
+        // Keep that array on the detached viewer until those promises settle.
+        const pages = this.viewer._pages;
+        this.viewer.setDocument(null);
+        this.viewer._pages = pages;
       } catch (err) {
         log.debug("viewer teardown", err);
       }
@@ -605,9 +618,9 @@ export class DocumentController {
       this.setLayout(layout, false);
       if (restore && restore.rotation) viewer.pagesRotation = restore.rotation;
       viewer.currentScaleValue = restore?.scaleValue || zoomSettingToScaleValue(s.reading.defaultZoom, s.reading.customZoom);
-      if (restore && restore.page > 1 && restore.page <= viewer.pagesCount) {
+      if (restore && viewer.pagesCount) {
         viewer.scrollPageIntoView({
-          pageNumber: restore.page,
+          pageNumber: Math.min(Math.max(1, restore.page), viewer.pagesCount),
           destArray: (restore.dest as never) ?? undefined,
           allowNegativeOffset: true,
           ignoreDestinationZoom: true,
@@ -1402,6 +1415,8 @@ export class DocumentController {
     if (cmd.type === "annotations") {
       applyChanges(this.annotations, invertChanges(cmd.changes));
       this.refreshHidden();
+    } else if (cmd.type === "deletion") {
+      this.showDeletion(cmd.before);
     } else {
       await this.swapBase(cmd.before);
     }
@@ -1413,6 +1428,8 @@ export class DocumentController {
     if (cmd.type === "annotations") {
       applyChanges(this.annotations, cmd.changes);
       this.refreshHidden();
+    } else if (cmd.type === "deletion") {
+      this.showDeletion(cmd.after);
     } else {
       await this.swapBase(cmd.after);
     }
@@ -1443,16 +1460,25 @@ export class DocumentController {
     const pdf = this.pdf;
     if (!pdf) return [];
     const password = this.password;
+    if (this.deletedPages.length) return api.pdfFonts({ sourceSession: null, password }, await this.buildCurrentBytes());
     if (this.baseBytes) return api.pdfFonts({ sourceSession: null, password }, this.baseBytes);
     if (this.baseSession) return api.pdfFonts({ sourceSession: this.baseSession.sessionId, password }, new Uint8Array(0));
     return api.pdfFonts({ sourceSession: null, password }, await pdf.getData());
   }
 
-  /** Complete current document (annotations + forms + metadata) as bytes, without writing it. */
+  private changesForSave() {
+    const result = serializeChanges(this.annotations.getState(), this.state.info_update, cjkHintForLocale(currentLocale()));
+    if (this.deletedPages.length) result.changes.deletedPages = this.deletedPages;
+    return result;
+  }
+
+  /** Complete current document, including any deferred page deletions. */
   async buildCurrentBytes(): Promise<Uint8Array> {
-    const { changes, images } = serializeChanges(this.annotations.getState(), this.state.info_update, cjkHintForLocale(currentLocale()));
+    const { changes, images } = this.changesForSave();
     let { bytes, session } = await this.baseDocumentBytes();
     if (session !== null) bytes = new Uint8Array(await api.docReadAll(session));
+    // A consumer (e.g. print) may transfer the buffer to a worker. Keep history intact.
+    if (!countChanges(changes)) return bytes === this.baseBytes ? bytes.slice() : bytes;
     return api.pdfBuild({ password: this.password, changes }, bytes, images);
   }
 
@@ -1467,7 +1493,7 @@ export class DocumentController {
     if (!destination) return false;
     this.set({ saving: true });
     try {
-      const { changes, images } = serializeChanges(this.annotations.getState(), this.state.info_update, cjkHintForLocale(currentLocale()));
+      const { changes, images } = this.changesForSave();
       const base = await this.baseDocumentBytes();
       const result = await api.pdfSave(
         {
@@ -1571,7 +1597,45 @@ export class DocumentController {
   async applyPageOps(ops: PageOp[], sources: Uint8Array[] = [], label = t("history.pages")): Promise<void> {
     const pdf = this.pdf;
     if (!pdf || !ops.length) return;
+    await this.annotationLoad;
+    if (pdf !== this.pdf) return;
+    if (ops.length === 1 && ops[0].op === "delete") {
+      if (!ops[0].pages.length) return;
+      const before = { deleted: this.deletedPages, model: snapshot(this.annotations), page: this.state.page };
+      const after = planDeletion(pdf.numPages, before, ops[0].pages);
+      this.showDeletion(after);
+      this.history.pushDeletion(label, before, after);
+      return;
+    }
     await this.transformBase(label, (baked) => api.pdfPageOps({ password: this.password, ops }, baked, sources));
+  }
+
+  /** Reuse the loaded PDF, including form values, and only rebuild the viewer's
+   * logical page list. No PDF bytes need to cross IPC during delete/undo/redo. */
+  private showDeletion({ deleted, model, page }: DeletionState): void {
+    if (!this.sourcePdf) return;
+    const pdf = remainingPages(this.sourcePdf, deleted);
+    this.teardownViewer();
+    this.pendingRestore = {
+      page, scaleValue: this.state.scaleValue, layout: this.state.layout, rotation: this.state.rotation,
+      sidebarOpen: this.state.sidebarOpen, sidebarPanel: this.state.sidebarPanel, dest: null, updatedAt: Date.now(),
+    };
+    this.pdf = pdf;
+    this.deletedPages = deleted;
+    this.lastLocation = null;
+    this.nav.clear();
+    this.thumbnails.invalidate();
+    restoreSnapshot(this.annotations, model);
+    this.set({
+      page, pageLabel: null, hasPageLabels: false, pageSize: null, numPages: pdf.numPages,
+      selection: null, docVersion: this.state.docVersion + 1, layoutVersion: this.state.layoutVersion + 1,
+      find: { ...this.state.find, state: null, total: 0, current: 0 },
+    });
+    void pdf.getOutline().then(outline => {
+      if (this.pdf === pdf) this.set({ outlineCount: outline?.length ?? 0 });
+    }).catch(() => undefined);
+    this.initViewer();
+    this.refreshHidden();
   }
 
   /**
@@ -1583,16 +1647,21 @@ export class DocumentController {
     transform: (baked: Uint8Array) => Promise<Uint8Array>,
     passwords?: { password: string | null; ownerPassword: string | null },
   ): Promise<void> {
-    const beforeBytes = await this.currentBaseBytesForHistory();
+    // Capture pending form values too, so undoing a subsequent edit restores them.
+    const beforeBytes = this.formsTouched && this.pdf ? await this.pdf.saveDocument() : await this.currentBaseBytesForHistory();
     const before: BaseState = {
       bytes: beforeBytes,
+      deleted: this.deletedPages,
       model: snapshot(this.annotations),
       page: this.state.page,
       info: this.state.info_update,
       password: this.password,
       ownerPassword: this.ownerPassword,
     };
-    const baked = await this.buildCurrentBytes();
+    const { changes, images } = this.changesForSave();
+    const baked = countChanges(changes)
+      ? await api.pdfBuild({ password: this.password, changes }, beforeBytes, images)
+      : beforeBytes;
     const result = await transform(baked);
     // The viewer clamps the page when it is restored after the reload.
     const page = this.state.page;
@@ -1670,7 +1739,7 @@ export class DocumentController {
   private async swapBase(state: BaseState): Promise<void> {
     const passwords =
       state.password === undefined ? undefined : { password: state.password, ownerPassword: state.ownerPassword ?? null };
-    await this.replaceBase(state.bytes, state.page, state.model, passwords);
+    await this.replaceBase(state.bytes, state.page, state.model, passwords, state.deleted);
     this.set({ info_update: state.info });
   }
 
@@ -1680,6 +1749,7 @@ export class DocumentController {
     page: number,
     model?: BaseState["model"],
     passwords?: { password: string | null; ownerPassword: string | null },
+    deleted: number[] = [],
   ): Promise<void> {
     if (passwords) {
       this.password = passwords.password;
@@ -1707,14 +1777,15 @@ export class DocumentController {
     if (this.baseSession && this.baseSession !== this.diskSession) void api.docClose(this.baseSession.sessionId);
     this.baseSession = null;
     this.thumbnails.invalidate();
-    await this.attachDocument(loaded);
+    await this.attachDocument(loaded, deleted);
     // Metadata overrides were baked into the new bytes.
     this.set({ info_update: null, infoDirty: false });
     if (model) {
       restoreSnapshot(this.annotations, model);
       this.refreshHidden(true);
     } else {
-      await this.loadFileAnnotations(bytes);
+      this.annotationLoad = this.loadFileAnnotations(bytes);
+      await this.annotationLoad;
     }
   }
 
@@ -1757,7 +1828,7 @@ export class DocumentController {
       const version = this.annotations.getState().version;
       if (!info || version === lastVersion) return;
       lastVersion = version;
-      if (!this.history.dirty || this.baseBytes) {
+      if (!this.history.dirty || this.baseBytes || this.deletedPages.length) {
         void removeRecovery(info.path);
         return;
       }
@@ -1856,6 +1927,9 @@ export class DocumentController {
     this.recoveryTimer = null;
     const pdf = this.pdf;
     this.pdf = null;
+    this.sourcePdf = null;
+    this.deletedPages = [];
+    this.annotationLoad = null;
     this.hidden = null;
     await (this.loadingTask ?? pdf?.loadingTask)?.destroy().catch(() => undefined);
     this.loadingTask = null;

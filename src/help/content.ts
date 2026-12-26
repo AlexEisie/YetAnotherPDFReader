@@ -73,7 +73,7 @@ const ZH: HelpTopic[] = [
     blocks: [
       {
         title: "侧栏",
-        body: "`F4` 显示或隐藏侧栏，里面有页面缩略图、书签目录、批注列表、附件、图层和全文搜索。书签会自动跟随当前阅读位置。",
+        body: "`F4` 显示或隐藏侧栏，里面有页面缩略图、书签目录、批注列表、附件、图层和全文搜索。书签跟随当前阅读位置。在书签栏点加号为当前页添加书签，点铅笔或按 `F2` 重命名。右键单个缩略图可编辑页面标签，留空恢复实际页码。",
         commands: ["view.sidebar", "view.sidebar.outline", "view.sidebar.search"],
       },
       {
@@ -216,7 +216,7 @@ const ZH: HelpTopic[] = [
     blocks: [
       {
         title: "保存",
-        body: "`Ctrl+S` 保存，`Ctrl+Shift+S` 另存为。修改会以增量方式追加到文件末尾，原始内容保持不变，**数字签名不会失效**。写入时先写临时文件再替换，可以在设置中保留 `.bak` 备份。",
+        body: "`Ctrl+S` 保存，`Ctrl+Shift+S` 另存为。删页后保存会清理未引用的资源。加密或带数字签名的文档仍增量保存，旧内容可能保留。请勿用删页代替敏感信息涂销。写入时先写临时文件再替换，可以在设置中保留 `.bak` 备份。",
         commands: ["file.save", "file.saveAs"],
       },
       {
@@ -305,7 +305,7 @@ const EN: HelpTopic[] = [
     blocks: [
       {
         title: "Sidebar",
-        body: "`F4` shows or hides the sidebar with page thumbnails, bookmarks, comments, attachments, layers and full-text search. Bookmarks follow the current position.",
+        body: "`F4` shows or hides the sidebar with page thumbnails, bookmarks, comments, attachments, layers and full-text search. Bookmarks track the current page. Use the plus button to bookmark it and the pencil or `F2` to rename a bookmark. Right-click a thumbnail to edit the page label. Clear it to restore the page number.",
         commands: ["view.sidebar", "view.sidebar.outline", "view.sidebar.search"],
       },
       {
@@ -448,7 +448,7 @@ const EN: HelpTopic[] = [
     blocks: [
       {
         title: "Saving",
-        body: "`Ctrl+S` saves, `Ctrl+Shift+S` saves as. Changes are appended as an incremental update, so the original content stays intact and **digital signatures remain valid**. Files are written to a temporary file and swapped in; Settings can keep a `.bak` copy.",
+        body: "`Ctrl+S` saves, `Ctrl+Shift+S` saves as. Saving after deletion frees unreferenced resources. Encrypted or digitally signed PDFs still use incremental updates and can retain earlier content. Page deletion is unsuitable for secure redaction. A temporary file is swapped in on save. Settings can keep a `.bak` copy.",
         commands: ["file.save", "file.saveAs"],
       },
       {

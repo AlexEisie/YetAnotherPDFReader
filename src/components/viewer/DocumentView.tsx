@@ -21,6 +21,7 @@ const NO_PAGES: number[] = [];
 
 function Overlays({ c }: { c: DocumentController }) {
   const epoch = useDocState(c, (s) => s.status, "loading");
+  useDocState(c, (s) => s.docVersion, 0);
   const layers = c.layers;
   const subscribe = useCallback((cb: () => void) => (layers ? layers.subscribe(cb) : () => {}), [layers]);
   const pages = useSyncExternalStore(subscribe, () => layers?.activePages() ?? NO_PAGES);

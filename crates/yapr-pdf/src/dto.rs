@@ -304,10 +304,13 @@ impl InfoUpdate {
     }
 }
 
-/// Everything that can be applied to a document as one incremental update.
+/// Changes for one save. Page deletions run before annotations, whose page
+/// indices are relative to the remaining pages.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DocumentChanges {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub deleted_pages: Vec<u32>,
     pub annotations: AnnotationChanges,
     pub info: Option<InfoUpdate>,
     /// Preferred CJK collection for text that is not WinAnsi encodable:
@@ -359,6 +362,12 @@ pub enum PageOp {
     /// Remove pages. Removing every page is an error.
     #[serde(rename_all = "camelCase")]
     Delete { pages: Vec<u32> },
+    /// Set a single page's label. Empty text restores the physical page number.
+    SetPageLabel { page: u32, label: String },
+    /// Append a top-level outline entry targeting the given page.
+    AddBookmark { page: u32, title: String },
+    /// Zero-based sibling indices from the top level down.
+    RenameBookmark { path: Vec<u32>, title: String },
     /// New page order: a permutation of `0..page_count`.
     #[serde(rename_all = "camelCase")]
     Reorder { order: Vec<u32> },

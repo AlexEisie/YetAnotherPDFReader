@@ -14,6 +14,23 @@ export interface ReleaseNote {
 
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: "0.4.2",
+    zh: [
+      "连续删页无需重新加载 PDF，自动定位到下一页或新的末页",
+      "删除指向已删页面的书签，保留其他页面的标签和子书签",
+      "普通 PDF 删页后保存时清理不再使用的资源（加密或带数字签名的文档仍增量保存）",
+      "可以添加和重命名书签，也可以在缩略图右键菜单编辑页面标签",
+      "新增 Intel Mac 和 Linux ARM64 安装包",
+    ],
+    en: [
+      "Delete pages without reloading the PDF and continue on the next or last page",
+      "Remove bookmarks for deleted pages and keep surviving labels and child bookmarks",
+      "Reclaim unused resources on save after deletion, except in encrypted or digitally signed files",
+      "Add and rename bookmarks, and edit page labels from the thumbnail context menu",
+      "New builds for Intel Macs and Linux ARM64",
+    ],
+  },
+  {
     version: "0.4.1",
     zh: ["全新的应用图标"],
     en: ["A new app icon"],

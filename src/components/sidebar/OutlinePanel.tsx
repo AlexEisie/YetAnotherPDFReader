@@ -1,10 +1,12 @@
 /** Bookmarks (document outline) tree with filter, expand/collapse and keyboard navigation. */
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronRight, ChevronsDownUp, ChevronsUpDown, ExternalLink, ListTree, LocateFixed, Search } from "lucide-react";
+import { BookmarkPlus, ChevronRight, ChevronsDownUp, ChevronsUpDown, ExternalLink, ListTree, LocateFixed, Pencil, Search } from "lucide-react";
 import type { DocumentController } from "../../document/DocumentController";
 import { useDocState } from "../../hooks/useDoc";
 import { useT } from "../../i18n";
 import { openExternalLink } from "../../document/externalLinks";
+import { editBookmark } from "../../document/navigationEdits";
+import { useSettings } from "../../settings/store";
 
 interface OutlineItem {
   title: string;
@@ -74,6 +76,10 @@ function highlight(text: string, query: string) {
 export function OutlinePanel({ c }: { c: DocumentController }) {
   const t = useT();
   const page = useDocState(c, (s) => s.page, 1);
+  const docVersion = useDocState(c, (s) => s.docVersion, 0);
+  const permissions = useDocState(c, (s) => s.permissions, null);
+  const respect = useSettings((s) => s.settings.saving.respectRestrictions);
+  const canEdit = !respect || permissions?.assemble || permissions?.modify;
   const [nodes, setNodes] = useState<Node[] | null>(null);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [filter, setFilter] = useState("");
@@ -83,6 +89,8 @@ export function OutlinePanel({ c }: { c: DocumentController }) {
 
   useEffect(() => {
     let alive = true;
+    setNodes(null);
+    setFocusKey(null);
     c.pdf
       ?.getOutline()
       .then(async (outline) => {
@@ -105,7 +113,7 @@ export function OutlinePanel({ c }: { c: DocumentController }) {
     return () => {
       alive = false;
     };
-  }, [c]);
+  }, [c, docVersion]);
 
   const all = useMemo(() => (nodes ? flatten(nodes) : []), [nodes]);
 
@@ -179,11 +187,20 @@ export function OutlinePanel({ c }: { c: DocumentController }) {
       </div>
     );
   }
+  const add = canEdit && (
+    <button type="button" className="icon-btn small add-bookmark" data-tip={t("outline.add")} aria-label={t("outline.add")}
+      onClick={() => void editBookmark(c)}>
+      <BookmarkPlus size={15} />
+    </button>
+  );
   if (nodes.length === 0) {
     return (
       <div className="empty-state">
         <ListTree size={32} />
         {t("outline.empty")}
+        {canEdit && <button type="button" className="btn small add-bookmark" onClick={() => void editBookmark(c)}>
+          <BookmarkPlus size={15} /> {t("outline.add")}
+        </button>}
       </div>
     );
   }
@@ -192,6 +209,9 @@ export function OutlinePanel({ c }: { c: DocumentController }) {
     const i = visible.findIndex((n) => n.key === focusKey);
     const cur = visible[i];
     switch (e.key) {
+      case "F2":
+        if (canEdit && cur) void editBookmark(c, { key: cur.key, title: cur.item.title });
+        break;
       case "ArrowDown":
         setFocusKey(visible[Math.min(visible.length - 1, i + 1)]?.key ?? null);
         break;
@@ -219,6 +239,7 @@ export function OutlinePanel({ c }: { c: DocumentController }) {
   return (
     <div className="col" style={{ height: "100%", gap: 0 }}>
       <div className="panel-toolbar">
+        {add}
         <div className="search-box">
           <Search size={13} />
           <input className="input small" value={filter} placeholder={t("outline.filter")} onChange={(e) => setFilter(e.target.value)} />
@@ -261,6 +282,15 @@ export function OutlinePanel({ c }: { c: DocumentController }) {
                 {highlight(n.item.title, filter.trim())}
               </span>
               {n.item.url && <ExternalLink size={12} className="faint" style={{ marginTop: 3 }} />}
+              {canEdit && (
+                <button type="button" className="icon-btn small rename-bookmark" data-tip={t("common.rename")} aria-label={t("common.rename")}
+                  onClick={e => {
+                    e.stopPropagation();
+                    void editBookmark(c, { key: n.key, title: n.item.title });
+                  }}>
+                  <Pencil size={12} />
+                </button>
+              )}
               {n.page !== null && <span className="faint" style={{ fontSize: "var(--fs-xs)", marginTop: 2 }}>{n.page}</span>}
             </div>
           );
