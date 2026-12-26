@@ -95,7 +95,11 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      # ort-sys rc.13 walks up three levels from OUT_DIR to copy DirectML.dll.
+      # Cargo 1.101 adds a directory level. Keep the working layout until ort is updated.
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.96.0"
       - uses: Swatinem/rust-cache@v2
       - run: npm ci --no-audit --no-fund
       - run: npx tauri build --bundles nsis,msi
