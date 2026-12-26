@@ -84,8 +84,11 @@ try {
   // Touchpad pinch on the document must zoom PDF pages on first load without zooming UI chrome.
   const cdp = await page.createCDPSession();
   const pinchTarget = await page.$eval('.page[data-page-number="1"]', (el) => {
+    const sc = document.querySelector(".yapr-scroll").getBoundingClientRect();
     const r = el.getBoundingClientRect();
-    return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + Math.min(r.height, 400) / 2), w: r.width };
+    const x = Math.round(Math.max(sc.left + 40, Math.min(sc.right - 40, r.left + r.width * 0.72)));
+    const y = Math.round(Math.max(sc.top + 40, Math.min(sc.bottom - 40, r.top + Math.min(r.height, 420) * 0.65)));
+    return { x, y, w: r.width, rx: (x - r.left) / r.width, ry: (y - r.top) / r.height };
   });
   const toolbarTarget = await page.$eval(".toolbar", (el) => {
     const r = el.getBoundingClientRect();
@@ -100,14 +103,18 @@ try {
     gestureSourceType: "mouse",
   });
   await sleep(450);
-  const afterPinch = await page.evaluate(() => ({
-    w: document.querySelector('.page[data-page-number="1"]')?.getBoundingClientRect().width ?? 0,
-    vvScale: window.visualViewport?.scale ?? 1,
-    dpr: window.devicePixelRatio,
-  }));
+  const afterPinch = await page.evaluate(({ x, y, rx, ry }) => {
+    const r = document.querySelector('.page[data-page-number="1"]')?.getBoundingClientRect();
+    return {
+      w: r?.width ?? 0,
+      dy: r ? Number((r.top + ry * r.height - y).toFixed(1)) : 999,
+      vvScale: window.visualViewport?.scale ?? 1,
+      dpr: window.devicePixelRatio,
+    };
+  }, pinchTarget);
   check(
-    afterPinch.w > pinchTarget.w * 1.25 && Math.abs(afterPinch.vvScale - 1) < 1e-3,
-    `release touchpad pinch zooms PDF page (${Math.round(pinchTarget.w)} -> ${Math.round(afterPinch.w)} px, vvScale=${afterPinch.vvScale})`,
+    afterPinch.w > pinchTarget.w * 1.25 && Math.abs(afterPinch.dy) <= 4 && Math.abs(afterPinch.vvScale - 1) < 1e-3,
+    `release touchpad pinch zooms PDF page anchored to pointer (${Math.round(pinchTarget.w)} -> ${Math.round(afterPinch.w)} px, dy=${afterPinch.dy}px, vvScale=${afterPinch.vvScale})`,
   );
   await cdp.send("Input.synthesizePinchGesture", {
     x: toolbarTarget.x,

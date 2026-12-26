@@ -143,6 +143,64 @@ try {
   );
   await checkViewportUnchanged("after doc pinch-out");
 
+  // 2b. Pixel-accurate pointer anchoring with sidebar OPEN (guards against container offsetTop/offsetLeft=0 drift)
+  const sidebarBefore = await page.evaluate(() => {
+    const c = window.yaprDebug.active();
+    const prev = { open: c.state.sidebarOpen, panel: c.state.sidebarPanel };
+    c.setSidebar(true, "thumbnails");
+    c.setZoom(2);
+    c.scrollContainer.scrollLeft = 200;
+    c.scrollContainer.scrollTop = 400;
+    return prev;
+  });
+  await sleep(350);
+  const anchor2 = await page.evaluate(() => {
+    const sc = window.yaprDebug.active().scrollContainer.getBoundingClientRect();
+    const r = document.querySelector('.page[data-page-number="1"]').getBoundingClientRect();
+    const x = Math.round(sc.left + sc.width * 0.78);
+    const y = Math.round(sc.top + sc.height * 0.78);
+    return { x, y, rx: (x - r.left) / r.width, ry: (y - r.top) / r.height };
+  });
+  await cdp.send("Input.synthesizePinchGesture", {
+    x: anchor2.x,
+    y: anchor2.y,
+    scaleFactor: 1.5,
+    relativeSpeed: 800,
+    gestureSourceType: "mouse",
+  });
+  await sleep(450);
+  const driftIn = await page.evaluate(({ x, y, rx, ry }) => {
+    const r = document.querySelector('.page[data-page-number="1"]').getBoundingClientRect();
+    return { dx: Number((r.left + rx * r.width - x).toFixed(1)), dy: Number((r.top + ry * r.height - y).toFixed(1)) };
+  }, anchor2);
+  check(
+    Math.abs(driftIn.dx) <= 4 && Math.abs(driftIn.dy) <= 4,
+    `sidebar open pinch-in stays pinned to pointer (drift dx=${driftIn.dx}px, dy=${driftIn.dy}px)`,
+  );
+  await cdp.send("Input.synthesizePinchGesture", {
+    x: anchor2.x,
+    y: anchor2.y,
+    scaleFactor: 0.67,
+    relativeSpeed: 800,
+    gestureSourceType: "mouse",
+  });
+  await sleep(450);
+  const driftOut = await page.evaluate(({ x, y, rx, ry }) => {
+    const r = document.querySelector('.page[data-page-number="1"]').getBoundingClientRect();
+    return { dx: Number((r.left + rx * r.width - x).toFixed(1)), dy: Number((r.top + ry * r.height - y).toFixed(1)) };
+  }, anchor2);
+  check(
+    Math.abs(driftOut.dx) <= 4 && Math.abs(driftOut.dy) <= 4,
+    `sidebar open pinch-out stays pinned to pointer (drift dx=${driftOut.dx}px, dy=${driftOut.dy}px)`,
+  );
+  await page.evaluate((prev) => {
+    const c = window.yaprDebug.active();
+    c.setSidebar(prev.open, prev.panel);
+    c.setZoom(1);
+    c.scrollContainer.scrollTop = 0;
+  }, sidebarBefore);
+  await sleep(300);
+
   // 3. Normal wheel scroll still scrolls without changing zoom
   const scrollBefore = await page.evaluate(() => ({
     top: window.yaprDebug.active().scrollContainer.scrollTop,

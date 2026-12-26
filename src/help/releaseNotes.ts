@@ -16,11 +16,11 @@ export const RELEASE_NOTES: ReleaseNote[] = [
   {
     version: "0.4.3",
     zh: [
-      "修复 Windows 触控板双指捏合无法缩放 PDF 正文的问题",
+      "修复 Windows 触控板双指捏合缩放，并修正指针中心锚定偏移",
       "触控板捏合按 1:1 比例跟手缩放，且不再误缩放工具栏等界面区域",
     ],
     en: [
-      "Fix Windows touchpad two-finger pinch-to-zoom not zooming PDF pages",
+      "Fix Windows touchpad pinch-to-zoom and pointer-centred zoom anchoring",
       "Track touchpad pinch gestures 1:1 without scaling the app chrome outside the document",
     ],
   },

@@ -5,7 +5,16 @@ import { sanitizeSettings } from "../settings/store";
 import { DEFAULT_SETTINGS } from "../settings/defaults";
 import { normalizeAccelerator } from "../commands/keys";
 import { formatPageRange, parsePageRange } from "../document/pageRange";
-import { accumulateZoom, isTouchpadPinchEvent, layoutToModes, modesToLayout, nextZoomLevel, wheelZoomFactor } from "../document/layout";
+import {
+  accumulateZoom,
+  anchorScrollDelta,
+  distanceToRectSq,
+  isTouchpadPinchEvent,
+  layoutToModes,
+  modesToLayout,
+  nextZoomLevel,
+  wheelZoomFactor,
+} from "../document/layout";
 import { markupLines, resizeAnnotation, simplify, snapAngle, translateAnnotation } from "../annotations/geometry";
 import { blankAnnotation, fromExisting, hexToRgb, rgbToHex, visualChanged } from "../annotations/model";
 import { serializeChanges } from "../annotations/serialize";
@@ -148,6 +157,18 @@ describe("layout", () => {
     expect(atMin.carry).toBe(1);
     const backUp = accumulateZoom(0.1, 1.15, atMin.carry);
     expect(backUp.nextScale).toBe(0.12);
+  });
+
+  it("computes exact pointer-anchor scroll deltas and nearest-page distances", () => {
+    const rect = { left: 248, top: 110, width: 800, height: 1000 };
+    expect(distanceToRectSq(500, 400, rect)).toBe(0);
+    expect(distanceToRectSq(200, 400, rect)).toBe(48 * 48);
+    expect(distanceToRectSq(1058, 1130, rect)).toBe(10 * 10 + 20 * 20);
+
+    // Point (rx=0.75, ry=0.6) was at (848, 710); after 1.5x zoom (1200x1500) at same top-left,
+    // scroll must shift by (+300, +300) to bring that point back under (848, 710).
+    const scaled = { left: 248, top: 110, width: 1200, height: 1500 };
+    expect(anchorScrollDelta(scaled, 0.75, 0.6, 848, 710)).toEqual({ dx: 300, dy: 300 });
   });
 });
 

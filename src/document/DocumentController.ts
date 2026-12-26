@@ -52,6 +52,8 @@ import { captureRegion } from "./snapshot";
 import { looksScanned, recognizeRegion } from "./ocr";
 import {
   accumulateZoom,
+  anchorScrollDelta,
+  distanceToRectSq,
   isTouchpadPinchEvent,
   layoutToModes,
   modesToLayout,
@@ -251,6 +253,16 @@ export class DocumentController {
   private wheelZoomCarry = 1;
   private lastWheelZoomAt = 0;
   private physicalCtrlHeld = false;
+  private zoomAnchor: {
+    pageNumber: number;
+    rx: number;
+    ry: number;
+    clientX: number;
+    clientY: number;
+    scrollLeft: number;
+    scrollTop: number;
+    time: number;
+  } | null = null;
   private pageFlipLock = 0;
   private destroyed = false;
   private inkMerge: { id: string; time: number } | null = null;
@@ -620,6 +632,7 @@ export class DocumentController {
     this.wheelZoomCarry = 1;
     this.lastWheelZoomAt = 0;
     this.physicalCtrlHeld = false;
+    this.zoomAnchor = null;
   }
 
   private wireEvents(bus: EventBus, viewer: PDFViewer & ViewerLike, signal: AbortSignal) {
@@ -853,7 +866,7 @@ export class DocumentController {
       const { nextScale, carry } = accumulateZoom(viewer.currentScale, factor, this.wheelZoomCarry);
       this.wheelZoomCarry = carry;
       if (nextScale !== null) {
-        viewer.updateScale({ scaleFactor: nextScale / viewer.currentScale, origin: [e.clientX, e.clientY], drawingDelay: 300 });
+        this.applyAnchoredZoom(viewer, nextScale, [e.clientX, e.clientY], 300, e.target);
       }
       return;
     }
@@ -1073,6 +1086,7 @@ export class DocumentController {
   goToPage(page: number, opts: { recordHistory?: boolean } = {}): void {
     const viewer = this.viewer;
     if (!viewer || page < 1 || page > viewer.pagesCount) return;
+    this.zoomAnchor = null;
     if (opts.recordHistory !== false && Math.abs(page - this.state.page) > 1) this.nav.pushCurrentPosition();
     this.linkService?.goToPage(page);
   }
@@ -1121,10 +1135,106 @@ export class DocumentController {
     });
   }
 
+  private captureZoomAnchor(
+    viewer: PDFViewer & ViewerLike,
+    origin: [number, number],
+    target?: EventTarget | null,
+  ) {
+    const [clientX, clientY] = origin;
+    const container = viewer.container;
+    const now = performance.now();
+    const prev = this.zoomAnchor;
+    if (
+      prev &&
+      now - prev.time <= 300 &&
+      Math.abs(clientX - prev.clientX) <= 1 &&
+      Math.abs(clientY - prev.clientY) <= 1 &&
+      Math.abs(container.scrollLeft - prev.scrollLeft) <= 2 &&
+      Math.abs(container.scrollTop - prev.scrollTop) <= 2 &&
+      viewer.getPageView(prev.pageNumber - 1)?.div.isConnected
+    ) {
+      return prev;
+    }
+
+    let pageView: PageViewLike | undefined;
+    const hit = target instanceof Element ? target.closest<HTMLElement>(".page[data-page-number]") : null;
+    if (hit) {
+      const n = Number(hit.dataset.pageNumber);
+      if (Number.isInteger(n) && n >= 1) pageView = viewer.getPageView(n - 1);
+    }
+    if (!pageView) {
+      let bestDist = Infinity;
+      for (const { view } of (viewer as ViewerLike)._getVisiblePages().views) {
+        const r = view.div.getBoundingClientRect();
+        if (r.width <= 0 || r.height <= 0) continue;
+        const d = distanceToRectSq(clientX, clientY, r);
+        if (d < bestDist) {
+          bestDist = d;
+          pageView = view;
+          if (d === 0) break;
+        }
+      }
+      pageView ??= viewer.getPageView(viewer.currentPageNumber - 1);
+    }
+    if (!pageView) return null;
+    const r = pageView.div.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) return null;
+    const anchor = {
+      pageNumber: pageView.id,
+      rx: (clientX - r.left) / r.width,
+      ry: (clientY - r.top) / r.height,
+      clientX,
+      clientY,
+      scrollLeft: container.scrollLeft,
+      scrollTop: container.scrollTop,
+      time: now,
+    };
+    this.zoomAnchor = anchor;
+    return anchor;
+  }
+
+  /**
+   * Scale the viewer while keeping the PDF point under `origin` pinned to the pointer.
+   * Bypassing pdf.js's built-in `origin` pan avoids both its `containerTopLeft` (`offsetTop`/
+   * `offsetLeft` = 0 in our positioned scroll container) and its `#refreshLocation()` drift on
+   * consecutive pinch frames.
+   */
+  private applyAnchoredZoom(
+    viewer: PDFViewer & ViewerLike,
+    targetScale: number,
+    origin: [number, number] | undefined,
+    drawingDelay: number,
+    target?: EventTarget | null,
+  ): void {
+    const anchor = origin ? this.captureZoomAnchor(viewer, origin, target) : null;
+    if (!anchor) this.zoomAnchor = null;
+    viewer.updateScale({ scaleFactor: targetScale / viewer.currentScale, drawingDelay });
+    if (!anchor) return;
+    const pageView = viewer.getPageView(anchor.pageNumber - 1);
+    if (!pageView) {
+      this.zoomAnchor = null;
+      return;
+    }
+    const pageRect = pageView.div.getBoundingClientRect();
+    if (pageRect.width <= 0 || pageRect.height <= 0) {
+      this.zoomAnchor = null;
+      return;
+    }
+    const container = viewer.container;
+    const { dx, dy } = anchorScrollDelta(pageRect, anchor.rx, anchor.ry, anchor.clientX, anchor.clientY);
+    if (Math.abs(dx) > 0.01) container.scrollLeft += dx;
+    if (Math.abs(dy) > 0.01) container.scrollTop += dy;
+    anchor.scrollLeft = container.scrollLeft;
+    anchor.scrollTop = container.scrollTop;
+    anchor.time = performance.now();
+    viewer.update();
+  }
+
   setZoom(value: number | "auto" | "page-fit" | "page-width" | "page-actual"): void {
     const viewer = this.viewer;
     if (!viewer) return;
     this.wheelZoomCarry = 1;
+    this.zoomAnchor = null;
     if (typeof value === "number") viewer.currentScale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, value));
     else viewer.currentScaleValue = value;
   }
@@ -1134,18 +1244,20 @@ export class DocumentController {
     if (!viewer) return;
     this.wheelZoomCarry = 1;
     const target = nextZoomLevel(viewer.currentScale, direction);
-    viewer.updateScale({ scaleFactor: target / viewer.currentScale, origin, drawingDelay: 200 });
+    this.applyAnchoredZoom(viewer, target, origin, 200);
   }
 
   rotateView(delta: 90 | -90): void {
     const viewer = this.viewer;
     if (!viewer) return;
+    this.zoomAnchor = null;
     viewer.pagesRotation = (viewer.pagesRotation + delta + 360) % 360;
   }
 
   setLayout(layout: LayoutSetting, persist = true): void {
     const viewer = this.viewer;
     if (!viewer) return;
+    this.zoomAnchor = null;
     const { scroll, spread } = layoutToModes(layout, settings().reading.coverPage);
     // pdf.js requires the scroll mode before the spread mode for PAGE + spreads.
     viewer.scrollMode = scroll;

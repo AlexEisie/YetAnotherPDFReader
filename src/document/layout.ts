@@ -126,3 +126,34 @@ export function accumulateZoom(
   }
   return { nextScale: clamped, carry: target / clamped };
 }
+
+export interface RectLike {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+/** Squared Euclidean distance from point `(x, y)` to a rectangle (0 when inside). */
+export function distanceToRectSq(x: number, y: number, r: RectLike): number {
+  const dx = x < r.left ? r.left - x : x > r.left + r.width ? x - (r.left + r.width) : 0;
+  const dy = y < r.top ? r.top - y : y > r.top + r.height ? y - (r.top + r.height) : 0;
+  return dx * dx + dy * dy;
+}
+
+/**
+ * Scroll adjustment `(dx, dy)` needed after a page resizes so the point at normalized page
+ * coordinates `(rx, ry)` stays pinned at viewport coordinates `(clientX, clientY)`.
+ */
+export function anchorScrollDelta(
+  pageRect: RectLike,
+  rx: number,
+  ry: number,
+  clientX: number,
+  clientY: number,
+): { dx: number; dy: number } {
+  return {
+    dx: pageRect.left + rx * pageRect.width - clientX,
+    dy: pageRect.top + ry * pageRect.height - clientY,
+  };
+}
