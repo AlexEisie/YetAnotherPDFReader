@@ -124,6 +124,25 @@ fn focus_main_window(app: &AppHandle) {
     }
 }
 
+/// Keep WebView2's built-in Ctrl+wheel / Ctrl+± zoom controls disabled while leaving pinch
+/// gestures enabled so Windows precision-touchpad pinch reaches the document as synthetic
+/// `wheel` (`ctrlKey: true`) events.
+#[cfg(target_os = "windows")]
+fn disable_webview_zoom_controls(window: &tauri::WebviewWindow) {
+    if let Err(err) = window.with_webview(|wv| unsafe {
+        let res = wv
+            .controller()
+            .CoreWebView2()
+            .and_then(|core| core.Settings())
+            .and_then(|settings| settings.SetIsZoomControlEnabled(false));
+        if let Err(err) = res {
+            log::warn!("failed to disable WebView2 zoom controls: {err}");
+        }
+    }) {
+        log::warn!("failed to access WebView2 settings: {err}");
+    }
+}
+
 /// Never let the webview navigate away from the application (e.g. a link inside a PDF that
 /// slipped past the front-end handler). External links are opened by the front-end through
 /// the opener plugin after the user's confirmation.
@@ -200,6 +219,23 @@ pub fn run() {
             let cwd = std::env::current_dir().unwrap_or_default();
             let files = files_from_args(std::env::args().skip(1), &cwd);
             app.state::<AppState>().queue_files(files);
+
+            // Create the main window here so Windows can enable WebView2 pinch zoom before the
+            // initial navigation (wry ties SetIsPinchZoomEnabled to zoom_hotkeys_enabled, and
+            // IsPinchZoomEnabled only takes effect starting on the next navigation).
+            if let Some(config) = app.config().app.windows.first().cloned() {
+                #[allow(unused_mut)]
+                let mut builder = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?;
+                #[cfg(target_os = "windows")]
+                {
+                    builder = builder.zoom_hotkeys_enabled(true);
+                }
+                let window = builder.build()?;
+                #[cfg(target_os = "windows")]
+                disable_webview_zoom_controls(&window);
+                #[cfg(not(target_os = "windows"))]
+                let _ = window;
+            }
 
             log::info!(
                 "YetAnotherPDFReader {} starting ({} {})",

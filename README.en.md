@@ -360,6 +360,7 @@ node scripts/e2e-tauri.mjs       # end-to-end: drives the real app, verifies the
 npm run test:ui                  # UI smoke test with screenshots
 npm run test:editing             # end-to-end: organizer, combining pictures and PDFs, watermarks, encryption
 npm run test:delete              # real app deletion, bookmarks, page labels, undo, redo and file size
+npm run test:pinch               # real app touchpad pinch zoom, wheel modes and chrome zoom guard
 npm run test:ocr                 # end-to-end: scan suggestion, region and document OCR, find and save
 npm run test:help                # end-to-end: user guide and update check (faked new release, skipping, network errors)
 npm run test:release             # release build smoke test

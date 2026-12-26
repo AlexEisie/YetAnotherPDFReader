@@ -4,6 +4,12 @@
 
 ## 简体中文
 
+### v0.4.3 — 修复 Windows 触控板双指捏合缩放
+
+- 修复 [#2](https://github.com/AlexEisie/YetAnotherPDFReader/issues/2) 中 Windows 11 触控板双指捏合无法缩放 PDF 正文的问题：在 Windows 上创建主窗口时启用 WebView2 捏合手势传递（同时保持关闭 WebView2 自带的 Ctrl+滚轮与快捷键缩放），让触控板捏合手势正常以指针位置为中心缩放 PDF。
+- 区分触控板双指捏合与物理 `Ctrl` + 滚轮：触控板捏合按 1:1 比例平滑跟手缩放（并支持「缩放步长」设置），避免极小增量被舍入丢失或在最小/最大比例边界产生滞后；即使滚轮设为「缩放（Ctrl + 滚轮滚动）」，双指捏合仍正常缩放、按住 `Ctrl` 滚动仍正常滚动。
+- 在工具栏、侧栏、起始页和弹窗等非正文区域双指捏合或按下缩放快捷键时，阻止 WebView 缩放整个应用界面；普通双指滚动保持不变。
+
 ### v0.4.2 — 删页提速、书签与页面标签
 
 - 修复 [#1](https://github.com/AlexEisie/YetAnotherPDFReader/issues/1) 中的删页问题。连续删页、撤销和重做复用已打开的 PDF。删页后显示下一页，删到文档末尾时显示最后一页。
@@ -77,6 +83,12 @@
 - 安装版、MSI 和便携版。
 
 ## English
+
+### v0.4.3 — Fix Windows touchpad pinch-to-zoom
+
+- Fixed [#2](https://github.com/AlexEisie/YetAnotherPDFReader/issues/2) where two-finger touchpad pinch-to-zoom did not zoom PDF pages on Windows 11: enable WebView2 pinch gesture delivery when creating the Windows main window while keeping WebView2's built-in Ctrl+wheel and keyboard zoom disabled, so touchpad pinches zoom the PDF around the pointer.
+- Distinguished browser-synthesised touchpad pinch events from physical `Ctrl` + wheel scrolling: touchpad pinch now tracks 1:1 smoothly (scaled by the Zoom step setting) with rounding-carry accumulation and clean clamping at min/max scale; when the mouse wheel is set to Zoom, touchpad pinch still zooms while physical `Ctrl` + wheel scrolls.
+- Prevented pinch gestures and zoom hotkeys over the toolbar, sidebar, start page or dialogs from scaling the app chrome while leaving normal two-finger scrolling untouched.
 
 ### v0.4.2 — Faster page deletion, bookmarks and page labels
 

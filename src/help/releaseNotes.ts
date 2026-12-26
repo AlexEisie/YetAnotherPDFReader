@@ -14,6 +14,17 @@ export interface ReleaseNote {
 
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: "0.4.3",
+    zh: [
+      "修复 Windows 触控板双指捏合无法缩放 PDF 正文的问题",
+      "触控板捏合按 1:1 比例跟手缩放，且不再误缩放工具栏等界面区域",
+    ],
+    en: [
+      "Fix Windows touchpad two-finger pinch-to-zoom not zooming PDF pages",
+      "Track touchpad pinch gestures 1:1 without scaling the app chrome outside the document",
+    ],
+  },
+  {
     version: "0.4.2",
     zh: [
       "连续删页无需重新加载 PDF，自动定位到下一页或新的末页",

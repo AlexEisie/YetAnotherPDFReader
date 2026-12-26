@@ -270,7 +270,12 @@ function useGlobalKeys() {
         return;
       }
       altAlone = false;
-      dispatchKeydown(e);
+      if (dispatchKeydown(e)) return;
+      // Never let the webview's built-in zoom shortcuts scale the UI chrome (e.g. on the start
+      // page or while a dialog is open); ignore AltGr combos (`ctrlKey && altKey`).
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === "+" || e.key === "=" || e.key === "-" || e.key === "_" || e.key === "0")) {
+        e.preventDefault();
+      }
     };
     const onUp = (e: KeyboardEvent) => {
       if (e.key === "Alt" && altAlone) {
@@ -287,13 +292,19 @@ function useGlobalKeys() {
       // The WebView's own context menu is only useful in text fields.
       if (!(e.target as HTMLElement).closest("input, textarea, [contenteditable='true']")) e.preventDefault();
     };
+    const onWheel = (e: WheelEvent) => {
+      // Prevent browser page-scale zoom when pinching or Ctrl+scrolling outside the PDF viewer.
+      if (e.ctrlKey) e.preventDefault();
+    };
     window.addEventListener("keydown", onDown);
     window.addEventListener("keyup", onUp);
     window.addEventListener("contextmenu", onContext);
+    window.addEventListener("wheel", onWheel, { passive: false });
     return () => {
       window.removeEventListener("keydown", onDown);
       window.removeEventListener("keyup", onUp);
       window.removeEventListener("contextmenu", onContext);
+      window.removeEventListener("wheel", onWheel);
     };
   }, []);
 }

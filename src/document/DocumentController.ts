@@ -50,7 +50,18 @@ import { HiddenAnnotations } from "./renderPatch";
 import { applyPageColorStyle, pageColorStyle } from "./pageColors";
 import { captureRegion } from "./snapshot";
 import { looksScanned, recognizeRegion } from "./ocr";
-import { layoutToModes, modesToLayout, nextZoomLevel, zoomSettingToScaleValue, MAX_SCALE, MIN_SCALE, ScrollMode } from "./layout";
+import {
+  accumulateZoom,
+  isTouchpadPinchEvent,
+  layoutToModes,
+  modesToLayout,
+  nextZoomLevel,
+  wheelZoomFactor,
+  zoomSettingToScaleValue,
+  MAX_SCALE,
+  MIN_SCALE,
+  ScrollMode,
+} from "./layout";
 import { selectionToQuads, quadsBounds } from "./textSelection";
 import { ThumbnailService, renderCoverDataUrl } from "./thumbnails";
 import { AttachmentDownloadManager, openExternalLink } from "./externalLinks";
@@ -237,7 +248,9 @@ export class DocumentController {
   private pendingRestore: ViewStateEntry | null = null;
   private viewStateTimer: ReturnType<typeof setTimeout> | null = null;
   private recoveryTimer: ReturnType<typeof setInterval> | null = null;
-  private wheelZoomAcc = 1;
+  private wheelZoomCarry = 1;
+  private lastWheelZoomAt = 0;
+  private physicalCtrlHeld = false;
   private pageFlipLock = 0;
   private destroyed = false;
   private inkMerge: { id: string; time: number } | null = null;
@@ -604,6 +617,9 @@ export class DocumentController {
     this.eventBus = null;
     this.linkService = null;
     this.viewerAbort = null;
+    this.wheelZoomCarry = 1;
+    this.lastWheelZoomAt = 0;
+    this.physicalCtrlHeld = false;
   }
 
   private wireEvents(bus: EventBus, viewer: PDFViewer & ViewerLike, signal: AbortSignal) {
@@ -688,6 +704,19 @@ export class DocumentController {
 
   private wireDom(container: HTMLDivElement, signal: AbortSignal) {
     const opts = { signal };
+    const onCtrlDown = (e: KeyboardEvent) => {
+      if (e.key === "Control") this.physicalCtrlHeld = true;
+    };
+    const onCtrlUp = (e: KeyboardEvent) => {
+      if (e.key === "Control") this.physicalCtrlHeld = false;
+    };
+    const clearCtrl = () => {
+      this.physicalCtrlHeld = false;
+    };
+    window.addEventListener("keydown", onCtrlDown, { signal, capture: true });
+    window.addEventListener("keyup", onCtrlUp, { signal, capture: true });
+    window.addEventListener("blur", clearCtrl, opts);
+    document.addEventListener("visibilitychange", clearCtrl, opts);
     container.addEventListener("wheel", (e) => this.onWheel(e), { signal, passive: false });
 
     // pdf.js does not re-fit preset zoom levels when the container is resized (sidebar toggled,
@@ -810,21 +839,26 @@ export class DocumentController {
   private onWheel(e: WheelEvent) {
     const viewer = this.viewer;
     if (!viewer) return;
+    if (!e.ctrlKey) this.physicalCtrlHeld = false;
     const nav = settings().navigation;
-    const wantsZoom = nav.wheelAction === "zoom" ? !e.ctrlKey : e.ctrlKey || e.metaKey;
+    const pinch = isTouchpadPinchEvent(e, this.physicalCtrlHeld);
+    const wantsZoom = pinch || (nav.wheelAction === "zoom" ? !e.ctrlKey : e.ctrlKey || e.metaKey);
     if (wantsZoom) {
       e.preventDefault();
-      // Touchpad pinch produces small fractional deltas, mouse wheels ±100 per notch.
-      const unit = e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1;
-      const delta = Math.max(-300, Math.min(300, e.deltaY * unit));
-      const stepFactor = nav.zoomStep === "fine" ? 0.0012 : nav.zoomStep === "coarse" ? 0.004 : 0.0022;
-      this.wheelZoomAcc *= Math.exp(-delta * stepFactor);
-      const current = viewer.currentScale;
-      const target = Math.max(MIN_SCALE, Math.min(MAX_SCALE, current * this.wheelZoomAcc));
-      if (Math.abs(target - current) >= 0.01) {
-        viewer.updateScale({ scaleFactor: target / current, origin: [e.clientX, e.clientY], drawingDelay: 300 });
-        this.wheelZoomAcc = 1;
+      if (e.deltaY === 0) return;
+      const now = performance.now();
+      if (now - this.lastWheelZoomAt > 300) this.wheelZoomCarry = 1;
+      this.lastWheelZoomAt = now;
+      const factor = wheelZoomFactor(e, nav.zoomStep, pinch);
+      const { nextScale, carry } = accumulateZoom(viewer.currentScale, factor, this.wheelZoomCarry);
+      this.wheelZoomCarry = carry;
+      if (nextScale !== null) {
+        viewer.updateScale({ scaleFactor: nextScale / viewer.currentScale, origin: [e.clientX, e.clientY], drawingDelay: 300 });
       }
+      return;
+    }
+    if (e.deltaX === 0 && e.deltaY === 0) {
+      if (e.ctrlKey) e.preventDefault();
       return;
     }
     // Single-page layouts: flip pages at the scroll edges.
@@ -844,10 +878,14 @@ export class DocumentController {
         return;
       }
     }
-    if (nav.scrollSpeed !== 1 && !e.shiftKey) {
+    // In wheelAction="zoom" mode, Ctrl+wheel scrolls; handle it explicitly so the global
+    // browser-zoom guard on window does not swallow the scroll when preventing default.
+    if (e.ctrlKey || (nav.scrollSpeed !== 1 && !e.shiftKey)) {
       e.preventDefault();
       const unit = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? viewer.container.clientHeight : 1;
-      viewer.container.scrollBy({ top: e.deltaY * unit * nav.scrollSpeed, left: e.deltaX * unit * nav.scrollSpeed });
+      const dx = e.shiftKey && !e.deltaX ? e.deltaY : e.deltaX;
+      const dy = e.shiftKey && !e.deltaX ? 0 : e.deltaY;
+      viewer.container.scrollBy({ top: dy * unit * nav.scrollSpeed, left: dx * unit * nav.scrollSpeed });
     }
   }
 
@@ -1086,6 +1124,7 @@ export class DocumentController {
   setZoom(value: number | "auto" | "page-fit" | "page-width" | "page-actual"): void {
     const viewer = this.viewer;
     if (!viewer) return;
+    this.wheelZoomCarry = 1;
     if (typeof value === "number") viewer.currentScale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, value));
     else viewer.currentScaleValue = value;
   }
@@ -1093,6 +1132,7 @@ export class DocumentController {
   zoomStep(direction: 1 | -1, origin?: [number, number]): void {
     const viewer = this.viewer;
     if (!viewer) return;
+    this.wheelZoomCarry = 1;
     const target = nextZoomLevel(viewer.currentScale, direction);
     viewer.updateScale({ scaleFactor: target / viewer.currentScale, origin, drawingDelay: 200 });
   }

@@ -81,6 +81,50 @@ try {
   check(styled === "37px", `runtime <style> elements apply (${styled})`);
   const fonts = await page.evaluate(async () => (await window.yaprDebug?.active()?.listFonts())?.length ?? -1);
   if (fonts !== -1) check(fonts > 0, `fonts listed (${fonts})`);
+  // Touchpad pinch on the document must zoom PDF pages on first load without zooming UI chrome.
+  const cdp = await page.createCDPSession();
+  const pinchTarget = await page.$eval('.page[data-page-number="1"]', (el) => {
+    const r = el.getBoundingClientRect();
+    return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + Math.min(r.height, 400) / 2), w: r.width };
+  });
+  const toolbarTarget = await page.$eval(".toolbar", (el) => {
+    const r = el.getBoundingClientRect();
+    return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+  });
+  const dprBefore = await page.evaluate(() => window.devicePixelRatio);
+  await cdp.send("Input.synthesizePinchGesture", {
+    x: pinchTarget.x,
+    y: pinchTarget.y,
+    scaleFactor: 1.4,
+    relativeSpeed: 800,
+    gestureSourceType: "mouse",
+  });
+  await sleep(450);
+  const afterPinch = await page.evaluate(() => ({
+    w: document.querySelector('.page[data-page-number="1"]')?.getBoundingClientRect().width ?? 0,
+    vvScale: window.visualViewport?.scale ?? 1,
+    dpr: window.devicePixelRatio,
+  }));
+  check(
+    afterPinch.w > pinchTarget.w * 1.25 && Math.abs(afterPinch.vvScale - 1) < 1e-3,
+    `release touchpad pinch zooms PDF page (${Math.round(pinchTarget.w)} -> ${Math.round(afterPinch.w)} px, vvScale=${afterPinch.vvScale})`,
+  );
+  await cdp.send("Input.synthesizePinchGesture", {
+    x: toolbarTarget.x,
+    y: toolbarTarget.y,
+    scaleFactor: 1.5,
+    relativeSpeed: 800,
+    gestureSourceType: "mouse",
+  });
+  await sleep(300);
+  const afterToolbarPinch = await page.evaluate(() => ({
+    vvScale: window.visualViewport?.scale ?? 1,
+    dpr: window.devicePixelRatio,
+  }));
+  check(
+    Math.abs(afterToolbarPinch.vvScale - 1) < 1e-3 && Math.abs(afterToolbarPinch.dpr - dprBefore) < 1e-3,
+    `release toolbar pinch keeps UI chrome unscaled (vvScale=${afterToolbarPinch.vvScale}, dpr=${afterToolbarPinch.dpr})`,
+  );
   await sleep(1500);
   await page.screenshot({ path: join(out, "release.png") });
   check(consoleErrors.length === 0, `no console errors (${consoleErrors.slice(0, 3).join(" | ")})`);

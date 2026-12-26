@@ -5,7 +5,7 @@ import { sanitizeSettings } from "../settings/store";
 import { DEFAULT_SETTINGS } from "../settings/defaults";
 import { normalizeAccelerator } from "../commands/keys";
 import { formatPageRange, parsePageRange } from "../document/pageRange";
-import { layoutToModes, modesToLayout, nextZoomLevel } from "../document/layout";
+import { accumulateZoom, isTouchpadPinchEvent, layoutToModes, modesToLayout, nextZoomLevel, wheelZoomFactor } from "../document/layout";
 import { markupLines, resizeAnnotation, simplify, snapAngle, translateAnnotation } from "../annotations/geometry";
 import { blankAnnotation, fromExisting, hexToRgb, rgbToHex, visualChanged } from "../annotations/model";
 import { serializeChanges } from "../annotations/serialize";
@@ -99,6 +99,55 @@ describe("layout", () => {
     expect(nextZoomLevel(1, 1)).toBeCloseTo(1.1);
     expect(nextZoomLevel(1, -1)).toBeCloseTo(0.9);
     expect(nextZoomLevel(30, 1)).toBeCloseTo(24);
+  });
+
+  it("distinguishes touchpad pinch from physical Ctrl+wheel and accumulates sub-1% deltas", () => {
+    const ev = (deltaY: number, overrides: Partial<Parameters<typeof isTouchpadPinchEvent>[0]> = {}) => ({
+      ctrlKey: true,
+      metaKey: false,
+      deltaMode: 0,
+      deltaX: 0,
+      deltaY,
+      deltaZ: 0,
+      ...overrides,
+    });
+    // Chromium touchpad pinch: synthetic ctrlKey, fractional or small pixel deltaY, zero X/Z.
+    expect(isTouchpadPinchEvent(ev(-3.2889), false)).toBe(true);
+    expect(isTouchpadPinchEvent(ev(-12.5), false)).toBe(true);
+    expect(isTouchpadPinchEvent(ev(-5), false)).toBe(true);
+    // Physical Ctrl held (e.g. Ctrl + touchpad scroll or Ctrl + mouse wheel): not a pinch.
+    expect(isTouchpadPinchEvent(ev(-3.2889), true)).toBe(false);
+    // Background-window notched mouse wheel or legacy ±100/±120 driver ticks: not a pinch.
+    expect(isTouchpadPinchEvent(ev(-100), false)).toBe(false);
+    expect(isTouchpadPinchEvent(ev(120), false)).toBe(false);
+    // Line-mode wheel or diagonal scroll: not a pinch.
+    expect(isTouchpadPinchEvent(ev(-3, { deltaMode: 1 }), false)).toBe(false);
+    expect(isTouchpadPinchEvent(ev(-3, { deltaX: 1 }), false)).toBe(false);
+    expect(isTouchpadPinchEvent(ev(0), false)).toBe(false);
+
+    // 1.5x touchpad pinch splits -100 * ln(1.5) ≈ -40.5465 across many frames; normal tracks 1:1.
+    let scale = 1.25;
+    let carry = 1;
+    const totalDelta = -100 * Math.log(1.5);
+    for (let i = 0; i < 20; i++) {
+      const f = wheelZoomFactor(ev(totalDelta / 20), "normal", true);
+      const step = accumulateZoom(scale, f, carry);
+      carry = step.carry;
+      if (step.nextScale !== null) scale = step.nextScale;
+    }
+    expect(scale).toBeCloseTo(1.88, 2);
+
+    // Non-hundredth preset scale (e.g. page-fit = 1.2473) must not step UP on a tiny zoom-out.
+    const tinyOut = accumulateZoom(1.2473, 0.999, 1);
+    expect(tinyOut.nextScale).toBeNull();
+    expect(tinyOut.carry).toBeCloseTo(0.999, 6);
+
+    // Clamping at MIN_SCALE / MAX_SCALE must not accumulate dead overshoot.
+    const atMin = accumulateZoom(0.1, 0.5, 1);
+    expect(atMin.nextScale).toBeNull();
+    expect(atMin.carry).toBe(1);
+    const backUp = accumulateZoom(0.1, 1.15, atMin.carry);
+    expect(backUp.nextScale).toBe(0.12);
   });
 });
 

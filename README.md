@@ -358,6 +358,7 @@ node scripts/e2e-tauri.mjs       # 端到端测试：驱动真实应用，校验
 npm run test:ui                  # 界面冒烟测试，并保存截图
 npm run test:editing             # 端到端测试：页面管理、合并图片和 PDF、水印、加密保存后重新打开
 npm run test:delete              # 真实应用删页、书签与页面标签、撤销和重做、保存后体积检查
+npm run test:pinch               # 真实应用触控板双指捏合缩放、滚轮行为与界面防误缩放检查
 npm run test:ocr                 # 端到端测试：扫描件提示、框选识别、整篇识别、搜索与保存
 npm run test:help                # 端到端测试：使用说明、检查更新（含模拟的新版本、跳过版本和网络错误）
 npm run test:release             # 发布版冒烟测试
