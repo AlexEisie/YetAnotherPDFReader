@@ -91,6 +91,8 @@ const en = {
 
   // Commands (menus, toolbar tooltips, command palette, shortcut editor) --------------------
   "cmd.file.open": "Open…",
+  "cmd.file.openInNewWindow": "Open in New Window…",
+  "cmd.file.newWindow": "New Window",
   "cmd.file.close": "Close Tab",
   "cmd.file.closeAll": "Close All Tabs",
   "cmd.file.closeOthers": "Close Other Tabs",
@@ -106,6 +108,7 @@ const en = {
   "cmd.file.exportPages": "Extract Pages as PDF…",
   "cmd.file.exportText": "Export Text…",
   "cmd.file.exportImage": "Export Page as Image…",
+  "cmd.file.closeWindow": "Close Window",
   "cmd.file.exit": "Exit",
   "cmd.edit.undo": "Undo",
   "cmd.edit.redo": "Redo",
@@ -231,11 +234,20 @@ const en = {
   "tabs.pin": "Pin Tab",
   "tabs.unpin": "Unpin Tab",
   "tabs.home": "Home",
+  "tabs.moveToNewWindow": "Open in New Window",
+  "tabs.moveToWindow": "Move to Another Window",
+  "tabs.cannotMoveWhileSaving": "Wait until the document finishes saving before moving it.",
+  "tabs.dragToNewWindow": "Release to open in a new window",
+  "tabs.dragToWindow": "Release to move into this window",
+  "tabs.dragToAnotherWindow": "Drag onto another window to move",
+  "tabs.dropHere": "Drop to move “{name}” into this window",
 
   // Start page ------------------------------------------------------------------------------
   "start.title": "Welcome back",
   "start.subtitle": "Open a PDF to start reading, commenting and signing.",
   "start.open": "Open File",
+  "start.openInNewWindow": "Open in New Window",
+  "start.newWindow": "New Window",
   "start.dropHint": "or drop PDF files anywhere in this window",
   "start.recent": "Recent",
   "start.noRecent": "Documents you open will appear here.",

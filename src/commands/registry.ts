@@ -4,6 +4,7 @@
  * editor are all generated from this list.
  */
 import {
+  AppWindow,
   ArrowDownToLine,
   ArrowLeft,
   ArrowRight,
@@ -18,6 +19,7 @@ import {
   Copy,
   Eraser,
   Expand,
+  ExternalLink,
   FileDown,
   FileInput,
   FileOutput,
@@ -114,12 +116,15 @@ import {
   copyPath,
   exportText,
   openFileDialog,
+  openFileDialogInNewWindow,
   pickImage,
   revertController,
   saveController,
   saveControllerAs,
   showInFolder,
 } from "../document/fileActions";
+import { openNewWindow } from "../state/windows";
+import { appInfo } from "../state/app";
 import { enterPresentation, exitPresentation, isPresenting, toggleFullscreen } from "../document/presentation";
 import { toggleAutoScroll, useAutoScroll } from "../document/autoScroll";
 import { readAloud, stopReading, togglePauseReading, useReadAloud } from "../document/readAloud";
@@ -362,6 +367,8 @@ function nextComment(c: DocumentController, direction: 1 | -1) {
 export const COMMANDS: CommandDef[] = [
   // File ---------------------------------------------------------------------------------------
   { id: "file.open", label: "cmd.file.open", icon: FolderOpen, keys: ["Ctrl+O"], global: true, run: () => openFileDialog() },
+  { id: "file.openInNewWindow", label: "cmd.file.openInNewWindow", icon: ExternalLink, keys: ["Ctrl+Alt+O"], global: true, run: () => openFileDialogInNewWindow() },
+  { id: "file.newWindow", label: "cmd.file.newWindow", icon: AppWindow, keys: ["Ctrl+Shift+N"], global: true, run: () => openNewWindow() },
   {
     id: "file.close",
     label: "cmd.file.close",
@@ -446,11 +453,16 @@ export const COMMANDS: CommandDef[] = [
     enabled: ready,
   },
   {
+    id: "file.closeWindow",
+    label: "cmd.file.closeWindow",
+    run: () => getCurrentWindow().close(),
+  },
+  {
     id: "file.exit",
     label: "cmd.file.exit",
     keys: ["Ctrl+Q"],
     global: true,
-    run: () => getCurrentWindow().close(),
+    run: () => (appInfo()?.platform === "browser" ? getCurrentWindow().close() : api.appRequestExit()),
   },
 
   // Edit ---------------------------------------------------------------------------------------

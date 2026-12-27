@@ -6,11 +6,15 @@ use crate::frame::{raw_body, Frame};
 use crate::fsutil::{self, WriteOptions};
 use crate::session::{system_time_ms, DiskStatus, DocInfo};
 use crate::store::StoreRead;
+use crate::windows::{
+    self, DragProbeResult, NewWindowOptions, TabTransferAcceptPayload, TabTransferAckPayload, WindowSummary,
+    TAB_TRANSFER_ACCEPT_EVENT, TAB_TRANSFER_ACK_EVENT,
+};
 use crate::AppState;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::ipc::{Request, Response};
-use tauri::{AppHandle, State, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 use tauri_plugin_opener::OpenerExt;
 use yapr_pdf::{DocumentChanges, DocumentFont, ExistingAnnotation, PageOp};
 
@@ -474,15 +478,32 @@ pub async fn store_read(state: State<'_, AppState>, name: String) -> AppResult<S
 }
 
 #[tauri::command]
-pub async fn store_write(state: State<'_, AppState>, name: String, value: Value) -> AppResult<()> {
+pub async fn store_write(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    name: String,
+    value: Value,
+) -> AppResult<()> {
     let store = state.store.clone();
-    blocking(move || store.write(&name, &value)).await
+    let broadcast_name = name.clone();
+    blocking(move || store.write(&name, &value)).await?;
+    windows::broadcast_store_change(&app, window.label(), &broadcast_name);
+    Ok(())
 }
 
 #[tauri::command]
-pub async fn store_remove(state: State<'_, AppState>, name: String) -> AppResult<()> {
+pub async fn store_remove(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    name: String,
+) -> AppResult<()> {
     let store = state.store.clone();
-    blocking(move || store.remove(&name)).await
+    let broadcast_name = name.clone();
+    blocking(move || store.remove(&name)).await?;
+    windows::broadcast_store_change(&app, window.label(), &broadcast_name);
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -504,11 +525,19 @@ pub struct AppInfo {
     /// How the application was installed (chooses the download offered by the update check):
     /// `portable`, `appimage`, `deb`, `rpm` or `installer`.
     pub install_kind: String,
+    /// Tauri label of the calling reader window (`"main"` or `"win-N"`).
+    pub window_label: String,
+    /// True only for the initial startup window (controls session restore and update/what's-new prompts).
+    pub is_primary: bool,
+    /// One-shot tab transfer queued for this newly created window, if any.
+    pub launch_transfer_id: Option<String>,
+    /// Window label that sent `launch_transfer_id`, so we can acknowledge completion.
+    pub launch_transfer_source: Option<String>,
 }
 
 /// How this copy of the application was installed.
 fn install_kind() -> String {
-    if crate::portable::root().is_some() {
+    if crate::portable::is_portable() {
         return "portable".into();
     }
     if cfg!(target_os = "linux") {
@@ -530,10 +559,11 @@ fn install_kind() -> String {
 }
 
 /// Called once by the front-end when the UI is mounted: shows the (initially hidden) window and
-/// hands over the files passed on the command line.
+/// hands over the files or transferred tab queued for this window.
 #[tauri::command]
 pub async fn app_ready(app: AppHandle, window: WebviewWindow, state: State<'_, AppState>) -> AppResult<AppInfo> {
-    state.mark_ready();
+    let label = window.label().to_string();
+    let launch = state.windows.mark_ready(&label);
     if !window.is_visible().unwrap_or(true) {
         window.show()?;
     }
@@ -547,14 +577,206 @@ pub async fn app_ready(app: AppHandle, window: WebviewWindow, state: State<'_, A
         data_dir: state.store.dir().display().to_string(),
         log_dir,
         user_name: std::env::var("USERNAME").or_else(|_| std::env::var("USER")).unwrap_or_default(),
-        launch_files: state.take_pending_files(),
+        launch_files: launch.files,
         install_kind: install_kind(),
+        window_label: label,
+        is_primary: launch.is_primary,
+        launch_transfer_id: launch.transfer_id,
+        launch_transfer_source: launch.transfer_source,
     })
 }
 
 #[tauri::command]
-pub async fn app_take_pending_files(state: State<'_, AppState>) -> AppResult<Vec<String>> {
-    Ok(state.take_pending_files())
+pub async fn app_take_pending_files(window: WebviewWindow, state: State<'_, AppState>) -> AppResult<Vec<String>> {
+    Ok(state.windows.take_pending_files(window.label()))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Multi-window & cross-window tab transfer
+// ---------------------------------------------------------------------------------------------
+
+/// Open a new reader window, optionally opening `files` in it.
+#[tauri::command]
+pub async fn window_open_new(app: AppHandle, window: WebviewWindow, files: Vec<String>) -> AppResult<String> {
+    let created = windows::create_reader_window(
+        &app,
+        NewWindowOptions {
+            files,
+            is_primary: false,
+            source_window: Some(window.label().to_string()),
+            ..Default::default()
+        },
+    )?;
+    Ok(created.label().to_string())
+}
+
+/// List every other ready reader window (for "Move Tab to Window" menus and multi-window checks).
+#[tauri::command]
+pub async fn window_list(app: AppHandle, window: WebviewWindow, state: State<'_, AppState>) -> AppResult<Vec<WindowSummary>> {
+    let self_label = window.label();
+    let mut labels = state.windows.focus_order_recent_first();
+    for label in app.webview_windows().keys() {
+        if !labels.contains(label) {
+            labels.push(label.clone());
+        }
+    }
+    let mut out = Vec::new();
+    for label in labels {
+        if label == self_label || !state.windows.is_ready(&label) {
+            continue;
+        }
+        let Some(win) = app.get_webview_window(&label) else { continue };
+        let title = win.title().unwrap_or_else(|_| label.clone());
+        out.push(WindowSummary { label, title });
+    }
+    Ok(out)
+}
+
+/// Total number of living reader windows.
+#[tauri::command]
+pub async fn window_count(app: AppHandle) -> AppResult<usize> {
+    Ok(app.webview_windows().len())
+}
+
+/// Stage a serialised tab transfer frame in process memory and return its one-shot id.
+#[tauri::command]
+pub async fn tab_transfer_put(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    request: Request<'_>,
+) -> AppResult<String> {
+    let body = raw_body(&request)?.to_vec();
+    // Validate framing up front so malformed payloads fail fast.
+    Frame::parse(&body)?;
+    state.windows.put_transfer(window.label().to_string(), body)
+}
+
+/// Consume and return the framed payload of a staged tab transfer.
+#[tauri::command]
+pub async fn tab_transfer_take(state: State<'_, AppState>, transfer_id: String) -> AppResult<Response> {
+    let (_, payload) = state.windows.take_transfer(&transfer_id)?;
+    Ok(Response::new(payload))
+}
+
+/// Discard a staged tab transfer that was cancelled before any target accepted it.
+#[tauri::command]
+pub async fn tab_transfer_cancel(state: State<'_, AppState>, transfer_id: String) -> AppResult<()> {
+    state.windows.cancel_transfer(&transfer_id);
+    Ok(())
+}
+
+/// Open a new reader window that will take over the staged tab transfer.
+#[tauri::command]
+pub async fn tab_detach_to_new_window(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    transfer_id: String,
+    cursor_x: Option<f64>,
+    cursor_y: Option<f64>,
+) -> AppResult<String> {
+    let source = state
+        .windows
+        .transfer_source(&transfer_id)
+        .unwrap_or_else(|| window.label().to_string());
+    let tearoff_cursor = match (cursor_x, cursor_y) {
+        (Some(x), Some(y)) => Some((x, y)),
+        _ => None,
+    };
+    let created = windows::create_reader_window(
+        &app,
+        NewWindowOptions {
+            transfer_id: Some(transfer_id),
+            transfer_source: Some(source),
+            is_primary: false,
+            tearoff_cursor,
+            source_window: Some(window.label().to_string()),
+            ..Default::default()
+        },
+    )?;
+    Ok(created.label().to_string())
+}
+
+/// Ask an existing reader window to accept a staged tab transfer.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn tab_transfer_to_window(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    target_label: String,
+    transfer_id: String,
+    insert_index: Option<usize>,
+    drop_x: Option<f64>,
+    drop_y: Option<f64>,
+) -> AppResult<()> {
+    if target_label == window.label() {
+        return Err(AppError::InvalidArgument("cannot transfer a tab to the same window".into()));
+    }
+    if !state.windows.is_ready(&target_label) {
+        return Err(AppError::NotFound(format!("window {target_label} is not ready")));
+    }
+    let target = app
+        .get_webview_window(&target_label)
+        .ok_or_else(|| AppError::NotFound(format!("window {target_label}")))?;
+    windows::focus_window(&target);
+    app.emit_to(
+        &target_label,
+        TAB_TRANSFER_ACCEPT_EVENT,
+        TabTransferAcceptPayload {
+            transfer_id,
+            source_window: window.label().to_string(),
+            insert_index,
+            drop_x,
+            drop_y,
+        },
+    )
+    .map_err(|e| AppError::Internal(format!("failed to deliver tab transfer: {e}")))
+}
+
+/// Notify the source window whether the target accepted the tab transfer.
+#[tauri::command]
+pub async fn tab_transfer_complete(
+    app: AppHandle,
+    source_window: String,
+    transfer_id: String,
+    accepted: bool,
+) -> AppResult<()> {
+    let _ = app.emit_to(&source_window, TAB_TRANSFER_ACK_EVENT, TabTransferAckPayload { transfer_id, accepted });
+    Ok(())
+}
+
+/// Update live cross-window drag hover state and report what is currently under the cursor.
+#[tauri::command]
+pub async fn tab_drag_update(
+    app: AppHandle,
+    window: WebviewWindow,
+    title: String,
+    client_x: f64,
+    client_y: f64,
+    allow_target_match: bool,
+) -> AppResult<DragProbeResult> {
+    Ok(windows::probe_tab_drag(&app, &window, title, client_x, client_y, allow_target_match))
+}
+
+/// End cross-window tab dragging and clear any target window hover indicators.
+#[tauri::command]
+pub async fn tab_drag_end(app: AppHandle, window: WebviewWindow) -> AppResult<()> {
+    windows::end_tab_drag(&app, window.label());
+    Ok(())
+}
+
+/// Close all reader windows cleanly (File ▸ Exit).
+#[tauri::command]
+pub async fn app_request_exit(app: AppHandle) -> AppResult<()> {
+    windows::request_app_exit(app).await
+}
+
+/// Reply to an `app://exit-request` prompt from `app_request_exit`.
+#[tauri::command]
+pub async fn app_exit_reply(state: State<'_, AppState>, request_id: String, proceed: bool) -> AppResult<()> {
+    state.windows.resolve_exit_waiter(&request_id, proceed);
+    Ok(())
 }
 
 /// Forward front-end log lines into the application log file.

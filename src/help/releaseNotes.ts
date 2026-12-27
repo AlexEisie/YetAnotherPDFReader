@@ -14,6 +14,21 @@ export interface ReleaseNote {
 
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: "0.5.0",
+    zh: [
+      "支持多窗口：可在起始页、最近文档与文件菜单新建窗口或在新窗口打开 PDF",
+      "支持右键标签在新窗口打开，或拖出窗口继续阅读、拖回其他窗口无缝合并",
+      "跨窗口移动标签无损保留页码、缩放、未保存批注与撤销历史，设置跨窗口实时同步",
+      "修复深色与夜间模式在低 DPI 外接显示屏上的文字彩边，并支持跨屏 DPI 自动重绘",
+    ],
+    en: [
+      "Multi-window support: open new windows or open PDFs in a new window from the start page and File menu",
+      "Detach tabs to a new window via context menu or drag-out, and drag them back into another window to merge",
+      "Cross-window tab moves preserve page, zoom, unsaved edits and undo history; settings sync live",
+      "Fix dark/night-mode text colour fringes on external monitors and re-render cleanly across DPI changes",
+    ],
+  },
+  {
     version: "0.4.3",
     zh: [
       "修复 Windows 触控板双指捏合缩放，并修正指针中心锚定偏移",

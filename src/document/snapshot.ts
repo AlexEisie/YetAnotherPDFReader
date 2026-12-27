@@ -57,11 +57,11 @@ export function snapshotSize(rect: Rect, scale: number): { width: number; height
   return { width: Math.max(1, round(w * shrink)), height: Math.max(1, round(h * shrink)), scale: scale * shrink };
 }
 
-function canvas2d(width: number, height: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
+function canvas2d(width: number, height: number, alpha = false): [HTMLCanvasElement, CanvasRenderingContext2D] {
   const canvas = document.createElement("canvas");
   canvas.width = width;
   canvas.height = height;
-  const ctx = canvas.getContext("2d", { alpha: false, willReadFrequently: true });
+  const ctx = canvas.getContext("2d", { alpha, willReadFrequently: true });
   if (!ctx) throw new Error("canvas unavailable");
   return [canvas, ctx];
 }
@@ -110,7 +110,11 @@ export async function renderRegion(c: DocumentController, pdf: PDFDocumentProxy,
     const viewport = page.getViewport({ scale: size.scale, rotation: (page.rotate + c.state.rotation) % 360 });
     const [ax, ay] = viewport.convertToViewportPoint(region[0], region[1]);
     const [bx, by] = viewport.convertToViewportPoint(region[2], region[3]);
-    const [canvas, ctx] = canvas2d(size.width, size.height);
+    const withPageColors = options.pageColors ?? s.snapshot.pageColors;
+    const colorStyle = withPageColors
+      ? pageColorStyle(s.pageColors, document.documentElement.dataset.theme === "dark")
+      : null;
+    const [canvas, ctx] = canvas2d(size.width, size.height, !!colorStyle?.grayscaleTextAA);
     ctx.fillStyle = "#fff";
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     await page.render({
@@ -121,7 +125,7 @@ export async function renderRegion(c: DocumentController, pdf: PDFDocumentProxy,
       annotationMode: withComments ? pdfjs.AnnotationMode.ENABLE_STORAGE : pdfjs.AnnotationMode.DISABLE,
     }).promise;
     page.cleanup();
-    return (options.pageColors ?? s.snapshot.pageColors) ? applyPageColors(canvas) : canvas;
+    return withPageColors ? applyPageColors(canvas) : canvas;
   } finally {
     await temp?.loadingTask.destroy().catch(() => undefined);
   }

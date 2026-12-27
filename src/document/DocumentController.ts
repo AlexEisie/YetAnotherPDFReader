@@ -68,6 +68,7 @@ import { selectionToQuads, quadsBounds } from "./textSelection";
 import { ThumbnailService, renderCoverDataUrl } from "./thumbnails";
 import { AttachmentDownloadManager, openExternalLink } from "./externalLinks";
 import { recoveryPayload, restoreRecoveryPayload } from "./recovery";
+import { packSessionTransfer, unpackSessionTransfer, type TabTransferMeta } from "./transfer";
 import { appInfo } from "../state/app";
 
 const log = createLogger("document");
@@ -270,6 +271,8 @@ export class DocumentController {
   private ownerPassword: string | null = null;
   /** Tool to restore when the one-shot snapshot mode ends. */
   private beforeSnapshot: { tool: ToolId; payload: PlacementPayload | null } | null = null;
+  /** Whether the currently rendered page canvases used grayscale text AA (`alpha: true`). */
+  private grayscaleTextAA = false;
   readonly nav: NavHistory;
 
   constructor(
@@ -372,6 +375,168 @@ export class DocumentController {
     }
   }
 
+  /** Capture this tab's full state (view position, passwords, unsaved edits, undo history) for cross-window transfer. */
+  async exportTransfer(): Promise<{ meta: TabTransferMeta; blobs: Uint8Array[] }> {
+    const s = this.state;
+    const viewState: ViewStateEntry | null =
+      this.isReady && this.viewer
+        ? {
+            page: s.page,
+            scaleValue: s.scaleValue,
+            layout: s.layout,
+            rotation: s.rotation,
+            sidebarOpen: s.sidebarOpen,
+            sidebarPanel: s.sidebarPanel,
+            dest: this.currentLocation()?.dest ?? null,
+            updatedAt: Date.now(),
+          }
+        : null;
+
+    if (!this.isReady || !this.pdf) {
+      return packSessionTransfer({
+        path: this.path,
+        password: this.password,
+        ownerPassword: this.ownerPassword,
+        viewState,
+        tool: s.tool,
+        organizing: false,
+        disk: s.disk,
+        baseBytes: null,
+        deletedPages: [],
+        infoUpdate: null,
+        infoDirty: false,
+        formsDirty: false,
+        model: null,
+        history: null,
+      });
+    }
+
+    await this.annotationLoad;
+    const hist = this.history.exportState();
+    const hasEditsOrHistory =
+      this.isDirty ||
+      hist.undoStack.length > 0 ||
+      hist.redoStack.length > 0 ||
+      this.deletedPages.length > 0 ||
+      this.baseBytes !== null ||
+      this.formsTouched;
+
+    if (!hasEditsOrHistory) {
+      return packSessionTransfer({
+        path: this.path,
+        password: this.password,
+        ownerPassword: this.ownerPassword,
+        viewState,
+        tool: s.tool,
+        organizing: s.organizing,
+        disk: s.disk,
+        baseBytes: null,
+        deletedPages: [],
+        infoUpdate: null,
+        infoDirty: false,
+        formsDirty: false,
+        model: null,
+        history: null,
+      });
+    }
+
+    // Materialise base bytes whenever in-memory bytes differ from the file currently on disk
+    // (form edits, structural page edits, or a prior save whose baseSession still points to old bytes).
+    let baseBytes: Uint8Array | null = null;
+    if (this.formsTouched && this.pdf) {
+      baseBytes = await this.pdf.saveDocument();
+    } else if (this.baseBytes) {
+      baseBytes = this.baseBytes.slice();
+    } else if (this.baseSession && this.diskSession && this.baseSession.sessionId !== this.diskSession.sessionId) {
+      baseBytes = new Uint8Array(await api.docReadAll(this.baseSession.sessionId));
+    }
+
+    return packSessionTransfer({
+      path: this.path,
+      password: this.password,
+      ownerPassword: this.ownerPassword,
+      viewState,
+      tool: s.tool,
+      organizing: s.organizing,
+      disk: s.disk,
+      baseBytes,
+      deletedPages: this.deletedPages,
+      infoUpdate: s.info_update,
+      infoDirty: s.infoDirty,
+      formsDirty: s.formsDirty,
+      model: this.annotations.getState().loaded ? snapshot(this.annotations) : null,
+      history: hist,
+    });
+  }
+
+  /** Open this tab from a lossless cross-window transfer payload. */
+  async openFromTransfer(meta: TabTransferMeta, blobs: Uint8Array[]): Promise<void> {
+    this.set({ status: "loading", error: null, progress: null });
+    this.ownerPassword = meta.ownerPassword;
+    try {
+      const unpacked = meta.hasSessionState ? await unpackSessionTransfer(meta, blobs) : null;
+      const diskInfo = await api.docOpen(this.path).catch((err) => {
+        if (unpacked?.baseBytes) return null;
+        throw err;
+      });
+      if (this.destroyed) {
+        if (diskInfo) void api.docClose(diskInfo.sessionId);
+        return;
+      }
+      this.diskSession = diskInfo;
+      if (diskInfo) {
+        this.set({ info: diskInfo, fileName: diskInfo.fileName });
+      }
+      const rememberView = settings().general.rememberView;
+      this.pendingRestore = meta.viewState ?? (rememberView && diskInfo ? useLibrary.getState().getViewState(diskInfo.path) : null);
+
+      let loaded: LoadedDocument;
+      if (unpacked?.baseBytes) {
+        this.baseBytes = unpacked.baseBytes;
+        this.baseSession = null;
+        loaded = await this.load({ kind: "data", data: unpacked.baseBytes.slice() }, meta.password);
+      } else if (diskInfo) {
+        this.baseSession = diskInfo;
+        loaded = await this.load({ kind: "session", info: diskInfo }, meta.password);
+      } else {
+        throw new AppError("NOT_FOUND", this.path);
+      }
+      if (this.destroyed) {
+        await loaded.task.destroy();
+        return;
+      }
+
+      await this.attachDocument(loaded, meta.deletedPages, !!meta.viewState);
+
+      if (unpacked?.model) {
+        restoreSnapshot(this.annotations, unpacked.model);
+        this.refreshHidden(true);
+      }
+      if (unpacked?.history) {
+        this.history.importState(unpacked.history);
+      }
+      this.set({
+        info_update: meta.infoUpdate,
+        infoDirty: meta.infoDirty,
+        formsDirty: meta.formsDirty,
+        tool: meta.tool,
+        organizing: meta.organizing,
+        disk: meta.disk,
+      });
+
+      void this.afterOpen(true, !!unpacked?.model);
+    } catch (err) {
+      const e = toAppError(err);
+      if (this.destroyed) return;
+      if (e.isCancellation) {
+        this.set({ status: "cancelled" });
+        return;
+      }
+      log.error(`failed to open transferred ${this.path}`, e.message, e.detail ?? "");
+      this.set({ status: "error", error: e });
+    }
+  }
+
   private load(source: Parameters<typeof loadDocument>[0], password: string | null = null): Promise<LoadedDocument> {
     const s = settings();
     return loadDocument(source, {
@@ -398,7 +563,7 @@ export class DocumentController {
     });
   }
 
-  private async attachDocument(loaded: LoadedDocument, deleted: number[] = []): Promise<void> {
+  private async attachDocument(loaded: LoadedDocument, deleted: number[] = [], preserveTransferredSidebar = false): Promise<void> {
     this.sourcePdf = loaded.pdf;
     this.deletedPages = deleted;
     const pdf = remainingPages(loaded.pdf, deleted);
@@ -437,7 +602,10 @@ export class DocumentController {
     const sidebarDefault = s.appearance.sidebarDefault;
     let sidebarOpen = this.state.sidebarOpen;
     let sidebarPanel = this.state.sidebarPanel;
-    if (sidebarDefault === "remember" && restore) {
+    if (preserveTransferredSidebar && restore) {
+      sidebarOpen = restore.sidebarOpen;
+      sidebarPanel = restore.sidebarPanel || sidebarPanel;
+    } else if (sidebarDefault === "remember" && restore) {
       sidebarOpen = restore.sidebarOpen;
       sidebarPanel = restore.sidebarPanel || sidebarPanel;
     } else if (sidebarDefault === "thumbnails") {
@@ -470,21 +638,25 @@ export class DocumentController {
   }
 
   /** Background work once the document is displayed. */
-  private async afterOpen() {
+  private async afterOpen(skipRecoveryCheck = false, annotationsReady = false) {
     const info = this.diskSession;
     const pdf = this.pdf;
-    if (!info || !pdf) return;
+    if (!pdf) return;
     const s = settings();
-    void renderCoverDataUrl(pdf).then((thumb) => {
-      useLibrary
-        .getState()
-        .addRecent({ path: info.path, name: info.fileName, pages: pdf.numPages, thumb }, s.general.recentCount);
-    });
-    this.annotationLoad = this.loadFileAnnotations();
-    await this.annotationLoad;
-    await this.checkRecovery();
+    if (info) {
+      void renderCoverDataUrl(pdf).then((thumb) => {
+        useLibrary
+          .getState()
+          .addRecent({ path: info.path, name: info.fileName, pages: pdf.numPages, thumb }, s.general.recentCount);
+      });
+    }
+    if (!annotationsReady) {
+      this.annotationLoad = this.loadFileAnnotations(this.baseBytes ?? undefined);
+      await this.annotationLoad;
+    }
+    if (!skipRecoveryCheck) await this.checkRecovery();
     this.startRecoveryTimer();
-    void this.suggestOcr();
+    if (!skipRecoveryCheck) void this.suggestOcr();
   }
 
   /** Toast suggesting OCR for a scanned document (dismissed once recognition starts). */
@@ -596,7 +768,11 @@ export class DocumentController {
     this.eventBus = eventBus;
     this.linkService = linkService;
     this.viewer = viewer;
-    this.layers = new PageLayerManager(viewer);
+    this.layers = new PageLayerManager(
+      viewer,
+      () => this.grayscaleTextAA,
+      () => settings().performance.hardwareAcceleration,
+    );
     this.installHiddenStyle(container);
     this.wireEvents(eventBus, viewer, abort.signal);
     this.wireDom(container, abort.signal);
@@ -754,6 +930,25 @@ export class DocumentController {
       observer.disconnect();
       if (fitTimer) clearTimeout(fitTimer);
     });
+
+    // Re-render pages when the window moves to a monitor with a different DPI scaling factor so
+    // canvases match the display's native pixel density instead of scaling stale bitmaps.
+    let dprQuery: MediaQueryList | null = null;
+    const watchDpr = () => {
+      if (signal.aborted) return;
+      dprQuery = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
+      dprQuery.addEventListener(
+        "change",
+        () => {
+          if (signal.aborted || !this.viewer) return;
+          this.viewer.maxCanvasPixels = maxCanvasPixels(settings());
+          this.rerenderAllRenderedPages();
+          watchDpr();
+        },
+        { once: true, signal },
+      );
+    };
+    watchDpr();
 
     // External links: never navigate the webview; route through the link policy.
     const onLinkClick = (e: MouseEvent) => {
@@ -935,6 +1130,17 @@ export class DocumentController {
     this.rerenderPages(pages);
   }
 
+  private rerenderAllRenderedPages() {
+    const viewer = this.viewer;
+    if (!viewer) return;
+    const pages: number[] = [];
+    for (let i = 0; i < viewer.pagesCount; i++) {
+      const view = viewer.getPageView(i);
+      if (view && view.renderingState !== RenderingState.INITIAL) pages.push(i + 1);
+    }
+    this.rerenderPages(pages);
+  }
+
   private rerenderPages(pages: Iterable<number>) {
     const viewer = this.viewer;
     if (!viewer) return;
@@ -1024,11 +1230,17 @@ export class DocumentController {
     if (!root) return;
     const style = pageColorStyle(settings().pageColors, document.documentElement.dataset.theme === "dark");
     applyPageColorStyle(root, style);
+    const aaChanged = this.grayscaleTextAA !== style.grayscaleTextAA;
+    this.grayscaleTextAA = style.grayscaleTextAA;
     const viewer = this.viewer;
     if (viewer) {
       for (let i = 0; i < viewer.pagesCount; i++) {
         const view = viewer.getPageView(i);
         if (view && view.renderingState === RenderingState.FINISHED) this.updateRestoreLayer(view);
+      }
+      if (aaChanged) {
+        // Re-render existing canvases with the updated text AA mode (keepCanvasWrapper avoids flash).
+        this.rerenderAllRenderedPages();
       }
     }
   }

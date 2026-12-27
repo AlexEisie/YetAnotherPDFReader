@@ -1,7 +1,7 @@
 {
   "name": "yet-another-pdf-reader",
   "private": true,
-  "version": "0.4.3",
+  "version": "0.5.0",
   "description": "A fast, lightweight, Acrobat-style PDF reader built with Rust + Tauri.",
   "license": "MIT",
   "repository": "github:AlexEisie/YetAnotherPDFReader",
@@ -20,6 +20,7 @@
     "test:editing": "node scripts/e2e-editing.mjs",
     "test:delete": "node scripts/e2e-delete.mjs",
     "test:pinch": "node scripts/e2e-pinch.mjs",
+    "test:windows": "node scripts/e2e-windows.mjs",
     "test:ocr": "node scripts/e2e-ocr.mjs",
     "test:help": "node scripts/e2e-help.mjs",
     "samples": "python scripts/make-sample-pdfs.py"

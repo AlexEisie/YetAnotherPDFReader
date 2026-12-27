@@ -611,3 +611,138 @@ describe("what's new", async () => {
     expect(recentNotes("0.3.0", 2).map((n) => n.version)).toEqual(["0.3.0", "0.2.0"]);
   });
 });
+
+describe("multi-window tab transfer & drag geometry", async () => {
+  const { encodeFrame, decodeFrame } = await import("./ipc");
+  const { packSessionTransfer, unpackSessionTransfer, isTabDragDetached, computeTabInsertIndex } = await import(
+    "../document/transfer"
+  );
+  const { History } = await import("../annotations/history");
+
+  it("round-trips binary frames with UTF-8 metadata and multiple blobs", () => {
+    const meta = { title: "测试文档.pdf", page: 7, nested: { ok: true } };
+    const b0 = new Uint8Array([1, 2, 3, 4]);
+    const b1 = new Uint8Array([]);
+    const b2 = new Uint8Array([255, 0, 128]);
+    const frame = encodeFrame(meta, [b0, b1, b2]);
+    const decoded = decodeFrame<typeof meta>(frame);
+    expect(decoded.meta).toEqual(meta);
+    expect(decoded.blobs).toHaveLength(3);
+    expect([...decoded.blobs[0]]).toEqual([1, 2, 3, 4]);
+    expect([...decoded.blobs[1]]).toEqual([]);
+    expect([...decoded.blobs[2]]).toEqual([255, 0, 128]);
+    expect(() => decodeFrame(frame.slice(0, frame.length - 1))).toThrow();
+    expect(() => decodeFrame(new Uint8Array([0, 0]))).toThrow();
+  });
+
+  it("round-trips full session state including annotations, deleted pages and undo/redo history", async () => {
+    const note = blankAnnotation("note", 1, [10, 20, 34, 44]);
+    note.contents = "Unsaved comment";
+    const hist = new History();
+    hist.pushAnnotations("Add note", [{ id: note.id, before: null, after: note }]);
+    const beforeBytes = new Uint8Array([37, 80, 68, 70, 45, 49, 46, 55]);
+    const afterBytes = new Uint8Array([37, 80, 68, 70, 45, 50, 46, 48]);
+    hist.pushBase(
+      "Rotate page",
+      { bytes: beforeBytes, model: { items: { [note.id]: note }, pristine: {} }, info: null, page: 2 },
+      { bytes: afterBytes, model: { items: { [note.id]: note }, pristine: {} }, info: null, page: 2 },
+    );
+    hist.undo();
+
+    const packed = packSessionTransfer({
+      path: "C:\\docs\\report.pdf",
+      password: "secret",
+      ownerPassword: "owner",
+      viewState: {
+        page: 2,
+        scaleValue: "1.5",
+        layout: "twoPageContinuous",
+        rotation: 90,
+        sidebarOpen: true,
+        sidebarPanel: "outline",
+        dest: [null, { name: "XYZ" }, 0, 500, null],
+        updatedAt: 123456,
+      },
+      tool: "note",
+      organizing: false,
+      disk: "ok",
+      baseBytes: beforeBytes,
+      deletedPages: [3],
+      infoUpdate: { title: "Draft" },
+      infoDirty: true,
+      formsDirty: true,
+      model: { items: { [note.id]: note }, pristine: {} },
+      history: hist.exportState(),
+    });
+
+    // Pass through wire framing to match the real Rust IPC round-trip.
+    const wire = encodeFrame(packed.meta, packed.blobs);
+    const { meta, blobs } = decodeFrame<typeof packed.meta>(wire);
+    const unpacked = await unpackSessionTransfer(meta, blobs);
+
+    expect(meta.path).toBe("C:\\docs\\report.pdf");
+    expect(meta.password).toBe("secret");
+    expect(meta.ownerPassword).toBe("owner");
+    expect(meta.deletedPages).toEqual([3]);
+    expect(meta.infoDirty).toBe(true);
+    expect(meta.formsDirty).toBe(true);
+    expect([...(unpacked.baseBytes ?? [])]).toEqual([...beforeBytes]);
+    expect(unpacked.model?.items[note.id]?.contents).toBe("Unsaved comment");
+
+    const restoredHistory = new History();
+    restoredHistory.importState(unpacked.history!);
+    expect(restoredHistory.state.canUndo).toBe(true);
+    expect(restoredHistory.state.canRedo).toBe(true);
+    expect(restoredHistory.dirty).toBe(true);
+    const redone = restoredHistory.redo();
+    expect(redone?.type).toBe("base");
+    if (redone?.type === "base") expect([...redone.after.bytes]).toEqual([...afterBytes]);
+  });
+
+  it("detects tab detachment with hysteresis and viewport escape", () => {
+    const bar = { top: 30, bottom: 68, left: 0, right: 1200 };
+    // Inside the tab bar stays attached.
+    expect(isTabDragDetached(300, 50, bar, 1200, 800, false)).toBe(false);
+    // Slightly below the bar does not detach yet.
+    expect(isTabDragDetached(300, 100, bar, 1200, 800, false)).toBe(false);
+    // Past the 44px threshold detaches.
+    expect(isTabDragDetached(300, 115, bar, 1200, 800, false)).toBe(true);
+    // Hysteresis keeps it detached at 100px until dragged back within 28px of the bar.
+    expect(isTabDragDetached(300, 100, bar, 1200, 800, true)).toBe(true);
+    expect(isTabDragDetached(300, 90, bar, 1200, 800, true)).toBe(false);
+    // Leaving the viewport horizontally always detaches even at tab-bar height.
+    expect(isTabDragDetached(-10, 50, bar, 1200, 800, false)).toBe(true);
+    expect(isTabDragDetached(1210, 50, bar, 1200, 800, false)).toBe(true);
+  });
+
+  it("computes target tab insertion indices accurately", () => {
+    const tabs = [
+      { left: 40, width: 140 }, // mid 110
+      { left: 182, width: 140 }, // mid 252
+      { left: 324, width: 140 }, // mid 394
+    ];
+    expect(computeTabInsertIndex(20, tabs)).toBe(0);
+    expect(computeTabInsertIndex(109, tabs)).toBe(0);
+    expect(computeTabInsertIndex(111, tabs)).toBe(1);
+    expect(computeTabInsertIndex(250, tabs)).toBe(1);
+    expect(computeTabInsertIndex(260, tabs)).toBe(2);
+    expect(computeTabInsertIndex(400, tabs)).toBe(3);
+    expect(computeTabInsertIndex(100, [])).toBe(0);
+  });
+});
+
+describe("page colour modes", async () => {
+  const { pageColorStyle } = await import("../document/pageColors");
+  const { DEFAULT_SETTINGS } = await import("../settings/defaults");
+
+  it("enables grayscale text antialiasing for filtered modes to prevent ClearType fringes", () => {
+    const base = DEFAULT_SETTINGS.pageColors;
+    expect(pageColorStyle({ ...base, mode: "normal" }, false).grayscaleTextAA).toBe(false);
+    expect(pageColorStyle({ ...base, mode: "green" }, false).grayscaleTextAA).toBe(false);
+    expect(pageColorStyle({ ...base, mode: "dark" }, true).grayscaleTextAA).toBe(true);
+    expect(pageColorStyle({ ...base, mode: "night" }, true).grayscaleTextAA).toBe(true);
+    expect(pageColorStyle({ ...base, mode: "sepia" }, false).grayscaleTextAA).toBe(true);
+    expect(pageColorStyle({ ...base, mode: "custom" }, true).grayscaleTextAA).toBe(true);
+    expect(pageColorStyle({ ...base, mode: "normal", followTheme: true, darkStyle: "night" }, true).grayscaleTextAA).toBe(true);
+  });
+});

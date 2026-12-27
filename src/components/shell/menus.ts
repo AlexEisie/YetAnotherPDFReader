@@ -57,6 +57,8 @@ export const MENUS: TopMenu[] = [
     label: "menu.file",
     entries: () => [
       cmd("file.open"),
+      cmd("file.openInNewWindow"),
+      cmd("file.newWindow"),
       { type: "submenu", label: t("menu.openRecent"), icon: Clock, items: recentEntries },
       sep,
       cmd("file.save"),
@@ -74,6 +76,7 @@ export const MENUS: TopMenu[] = [
       cmd("file.closeAll"),
       cmd("file.reopenClosed"),
       sep,
+      cmd("file.closeWindow"),
       cmd("file.exit"),
     ],
   },

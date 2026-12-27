@@ -10,14 +10,40 @@ use tauri::{AppHandle, Manager, Runtime};
 const MARKERS: [&str; 2] = ["portable", "portable.txt"];
 
 /// The `data` folder of a portable installation, or `None` for a normal installation.
+/// In debug builds, `YAPR_TEST_DATA_DIR` isolates automated tests from the user's live profile.
 pub fn root() -> Option<&'static Path> {
     static ROOT: OnceLock<Option<PathBuf>> = OnceLock::new();
     ROOT.get_or_init(|| {
+        #[cfg(debug_assertions)]
+        if let Some(dir) = std::env::var_os("YAPR_TEST_DATA_DIR").filter(|v| !v.is_empty()) {
+            return Some(PathBuf::from(dir));
+        }
         let exe = std::env::current_exe().ok()?;
         let dir = exe.parent()?;
         MARKERS.iter().any(|m| dir.join(m).is_file()).then(|| dir.join("data"))
     })
     .as_deref()
+}
+
+/// True only for a genuine portable installation (marker file next to the executable), not a
+/// debug test isolation directory.
+pub fn is_portable() -> bool {
+    let Some(exe) = std::env::current_exe().ok() else { return false };
+    let Some(dir) = exe.parent() else { return false };
+    MARKERS.iter().any(|m| dir.join(m).is_file())
+}
+
+/// True when running an isolated debug test (skips single-instance forwarding so tests never
+/// interfere with a live user instance).
+pub fn is_isolated_test() -> bool {
+    #[cfg(debug_assertions)]
+    {
+        std::env::var_os("YAPR_TEST_DATA_DIR").is_some_and(|v| !v.is_empty())
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        false
+    }
 }
 
 /// Must run before the first window is created (WebView2 reads it when it starts).

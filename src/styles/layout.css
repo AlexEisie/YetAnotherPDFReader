@@ -50,6 +50,7 @@
   overflow: hidden;
 }
 .tabbar-scroll {
+  position: relative;
   display: flex;
   align-items: flex-end;
   gap: 2px;
@@ -60,7 +61,20 @@
   flex: 0 1 auto;
   height: 100%;
 }
+.tabbar.drop-active { background: color-mix(in srgb, var(--accent) 10%, var(--bg)); }
 .tabbar-scroll::-webkit-scrollbar { display: none; }
+.tab-drop-indicator {
+  position: absolute;
+  top: 5px;
+  bottom: 3px;
+  width: 3px;
+  margin-left: -1.5px;
+  border-radius: 2px;
+  background: var(--accent);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 55%, transparent);
+  pointer-events: none;
+  z-index: 10;
+}
 .tab {
   position: relative;
   display: flex;
@@ -81,6 +95,59 @@
 .tab.active { background: var(--bg-elev); color: var(--text); box-shadow: 0 -1px 0 var(--border) inset, 1px 0 0 var(--border), -1px 0 0 var(--border); }
 .tab.active::after { content: ""; position: absolute; left: 10px; right: 10px; top: 0; height: 2px; border-radius: 0 0 2px 2px; background: var(--accent); }
 .tab.dragging { opacity: 0.6; }
+.tab.detaching { opacity: 0.32; outline: 1px dashed var(--accent); outline-offset: -2px; }
+body.tab-dragging { user-select: none; cursor: grabbing !important; }
+body.tab-dragging * { cursor: grabbing !important; }
+.tab-drag-ghost {
+  position: fixed;
+  z-index: 2500;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 150px;
+  max-width: 240px;
+  padding: 7px 11px;
+  border-radius: var(--radius);
+  background: var(--surface);
+  border: 1px solid var(--accent);
+  box-shadow: var(--shadow-lg);
+  color: var(--text);
+}
+.tab-drag-ghost-row { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.tab-drag-ghost-row svg { flex: none; color: var(--accent); }
+.tab-drag-ghost-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs); font-weight: 500; }
+.tab-drag-ghost-hint { font-size: var(--fs-xs); color: var(--accent); }
+.tab-drop-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1850;
+  pointer-events: none;
+  border: 2px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding-top: 52px;
+}
+.tab-drop-banner {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--accent);
+  box-shadow: var(--shadow-lg);
+  color: var(--text);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  max-width: 80vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tab-drop-banner svg { flex: none; color: var(--accent); }
 .tab .tab-icon { flex: none; color: var(--accent); display: flex; }
 .tab .tab-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs); }
 .tab .tab-close {
@@ -236,8 +303,18 @@
 .recent-card .meta { padding: 9px 11px 10px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .recent-card .name { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .recent-card .sub { font-size: var(--fs-xs); color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.recent-card .remove { position: absolute; top: 6px; right: 6px; opacity: 0; background: var(--surface); box-shadow: var(--shadow-sm); }
-.recent-card:hover .remove { opacity: 1; }
+.recent-card .card-actions {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: flex;
+  gap: 4px;
+  opacity: 0;
+  transition: opacity var(--dur-fast);
+}
+.recent-card:hover .card-actions,
+.recent-card:focus-within .card-actions { opacity: 1; }
+.recent-card .card-action { background: var(--surface); box-shadow: var(--shadow-sm); }
 .recent-card.missing { opacity: 0.55; }
 .tips { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
 .tip { display: flex; gap: 10px; align-items: center; padding: 12px 14px; border-radius: var(--radius); background: var(--surface); border: 1px solid var(--border); color: var(--text-2); font-size: var(--fs-sm); }

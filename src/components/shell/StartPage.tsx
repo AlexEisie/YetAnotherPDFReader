@@ -1,29 +1,72 @@
-/** Start page: open button, recent documents with covers, quick tips. */
+/** Start page: open button, new-window actions, recent documents with covers, quick tips. */
 import { useEffect, useState } from "react";
-import { CircleHelp, Clock, FileText, FolderOpen, Keyboard, Lightbulb, Moon, Search, MessageSquareText, Settings as SettingsIcon, X, Trash } from "lucide-react";
+import {
+  AppWindow,
+  CircleHelp,
+  Clock,
+  ExternalLink,
+  FileText,
+  FolderOpen,
+  Keyboard,
+  Lightbulb,
+  Moon,
+  Search,
+  MessageSquareText,
+  Settings as SettingsIcon,
+  X,
+  Trash,
+} from "lucide-react";
 import { useT, useLocale } from "../../i18n";
 import { formatRelativeTime } from "../../i18n/format";
 import { useLibrary, type RecentEntry } from "../../state/library";
 import { openPaths } from "../../state/tabs";
-import { openFileDialog } from "../../document/fileActions";
+import { openFileDialog, openFileDialogInNewWindow } from "../../document/fileActions";
+import { openNewWindow } from "../../state/windows";
 import { openSettings, toast, useUi } from "../../state/ui";
+import { Menu, type MenuAnchor, type MenuEntry } from "../common/Menu";
 import { api } from "../../lib/ipc";
 import { effectiveKeys } from "../../commands/keybindings";
 import { formatAccelerator } from "../../commands/keys";
 import logoUrl from "../../assets/logo.png";
 
-function RecentCard({ r, missing }: { r: RecentEntry; missing: boolean }) {
+function RecentCard({
+  r,
+  missing,
+  onContext,
+}: {
+  r: RecentEntry;
+  missing: boolean;
+  onContext: (anchor: MenuAnchor, r: RecentEntry, missing: boolean) => void;
+}) {
   const t = useT();
   const locale = useLocale();
   const remove = useLibrary((s) => s.removeRecent);
+  const openHere = () => {
+    if (missing) toast("warning", `${t("start.missing")}: ${r.path}`);
+    else void openPaths([r.path]);
+  };
+  const openSeparate = () => {
+    if (missing) toast("warning", `${t("start.missing")}: ${r.path}`);
+    else void openNewWindow([r.path]);
+  };
   return (
     <button
       type="button"
       className={`recent-card${missing ? " missing" : ""}`}
       title={r.path}
-      onClick={() => {
-        if (missing) toast("warning", `${t("start.missing")}: ${r.path}`);
-        else void openPaths([r.path]);
+      onClick={(e) => {
+        if (e.shiftKey) openSeparate();
+        else openHere();
+      }}
+      onAuxClick={(e) => {
+        if (e.button === 1) {
+          e.preventDefault();
+          openSeparate();
+        }
+      }}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        onContext({ x: e.clientX, y: e.clientY }, r, missing);
       }}
     >
       <div className="thumb">{r.thumb ? <img src={r.thumb} alt="" draggable={false} /> : <FileText size={46} />}</div>
@@ -34,18 +77,34 @@ function RecentCard({ r, missing }: { r: RecentEntry; missing: boolean }) {
           {r.pages ? ` · ${t("common.pages", { count: r.pages })}` : ""}
         </span>
       </div>
-      <span
-        role="button"
-        tabIndex={0}
-        className="icon-btn small remove"
-        data-tip={t("start.removeRecent")}
-        onClick={(e) => {
-          e.stopPropagation();
-          remove(r.path);
-        }}
-      >
-        <X size={14} />
-      </span>
+      <div className="card-actions">
+        <span
+          role="button"
+          tabIndex={0}
+          className="icon-btn small card-action"
+          data-tip={t("start.openInNewWindow")}
+          aria-label={t("start.openInNewWindow")}
+          onClick={(e) => {
+            e.stopPropagation();
+            openSeparate();
+          }}
+        >
+          <ExternalLink size={13} />
+        </span>
+        <span
+          role="button"
+          tabIndex={0}
+          className="icon-btn small card-action remove"
+          data-tip={t("start.removeRecent")}
+          aria-label={t("start.removeRecent")}
+          onClick={(e) => {
+            e.stopPropagation();
+            remove(r.path);
+          }}
+        >
+          <X size={14} />
+        </span>
+      </div>
     </button>
   );
 }
@@ -59,7 +118,9 @@ export function StartPage() {
   const t = useT();
   const recent = useLibrary((s) => s.recent);
   const clear = useLibrary((s) => s.clearRecent);
+  const remove = useLibrary((s) => s.removeRecent);
   const [missing, setMissing] = useState<Set<string>>(new Set());
+  const [cardMenu, setCardMenu] = useState<{ anchor: MenuAnchor; entry: RecentEntry; missing: boolean } | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -78,6 +139,30 @@ export function StartPage() {
     { icon: MessageSquareText, text: t("start.tip.tools", { key: keyOf("comment.toolbar") }) },
   ];
 
+  const cardMenuEntries = (entry: RecentEntry, isMissing: boolean): MenuEntry[] => [
+    {
+      type: "item",
+      label: t("common.open"),
+      icon: FolderOpen,
+      disabled: isMissing,
+      onSelect: () => void openPaths([entry.path]),
+    },
+    {
+      type: "item",
+      label: t("start.openInNewWindow"),
+      icon: ExternalLink,
+      disabled: isMissing,
+      onSelect: () => void openNewWindow([entry.path]),
+    },
+    { type: "separator" },
+    {
+      type: "item",
+      label: t("start.removeRecent"),
+      icon: Trash,
+      onSelect: () => remove(entry.path),
+    },
+  ];
+
   return (
     <div className="start-page">
       <div className="start-inner">
@@ -91,6 +176,12 @@ export function StartPage() {
         <div className="start-actions">
           <button type="button" className="btn primary large" onClick={() => void openFileDialog()}>
             <FolderOpen size={18} /> {t("start.open")}
+          </button>
+          <button type="button" className="btn large" onClick={() => void openFileDialogInNewWindow()}>
+            <ExternalLink size={18} /> {t("start.openInNewWindow")}
+          </button>
+          <button type="button" className="btn large" onClick={() => void openNewWindow()}>
+            <AppWindow size={18} /> {t("start.newWindow")}
           </button>
           <button type="button" className="btn large" onClick={() => openSettings()}>
             <SettingsIcon size={18} /> {t("start.settings")}
@@ -120,7 +211,12 @@ export function StartPage() {
           ) : (
             <div className="recent-grid">
               {recent.map((r) => (
-                <RecentCard key={r.path} r={r} missing={missing.has(r.path)} />
+                <RecentCard
+                  key={r.path}
+                  r={r}
+                  missing={missing.has(r.path)}
+                  onContext={(anchor, entry, isMissing) => setCardMenu({ anchor, entry, missing: isMissing })}
+                />
               ))}
             </div>
           )}
@@ -139,6 +235,13 @@ export function StartPage() {
           </div>
         </section>
       </div>
+      {cardMenu && (
+        <Menu
+          entries={cardMenuEntries(cardMenu.entry, cardMenu.missing)}
+          anchor={cardMenu.anchor}
+          onClose={() => setCardMenu(null)}
+        />
+      )}
     </div>
   );
 }

@@ -112,6 +112,8 @@ interface SettingsState {
   firstRun: boolean;
   /** Load from disk; returns whether the file had to be recovered. */
   load: () => Promise<"ok" | "recovered" | "reset">;
+  /** Reload silently after another window persisted new settings. */
+  reloadFromStore: () => Promise<void>;
   set: (path: SettingPath, value: unknown) => void;
   update: (fn: (s: Settings) => Settings) => void;
   resetSection: (section: keyof Settings) => void;
@@ -155,6 +157,20 @@ export const useSettings = create<SettingsState>((set, get) => ({
       log.error("failed to load settings, using defaults", err);
       set({ settings: DEFAULT_SETTINGS, loaded: true });
       return "reset";
+    }
+  },
+
+  reloadFromStore: async () => {
+    if (saveTimer || pendingSave) return;
+    try {
+      const read = await api.storeRead<unknown>(STORE_NAME);
+      if (read.value == null) return;
+      const next = sanitizeSettings(read.value);
+      if (JSON.stringify(next) !== JSON.stringify(get().settings)) {
+        set({ settings: next, loaded: true });
+      }
+    } catch (err) {
+      log.warn("failed to reload settings from store", err);
     }
   },
 

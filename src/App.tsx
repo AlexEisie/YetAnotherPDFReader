@@ -2,13 +2,13 @@
 import { useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { ChevronLeft, ChevronRight, FileUp, Minimize2, ZoomIn, ZoomOut } from "lucide-react";
+import { AppWindow, ChevronLeft, ChevronRight, FileUp, Minimize2, ZoomIn, ZoomOut } from "lucide-react";
 import { useSettings } from "./settings/store";
 import { useT } from "./i18n";
 import { useUi, toast } from "./state/ui";
 import { fileDropTarget } from "./state/fileDrop";
-import { allControllers, confirmQuit, openPaths, sessionPaths, useTabs, getController } from "./state/tabs";
-import { flushLibrary, saveSession } from "./state/library";
+import { allControllers, openPaths, useTabs, getController } from "./state/tabs";
+import { closeCurrentWindow, useWindows } from "./state/windows";
 import { dispatchKeydown } from "./commands/keybindings";
 import { useActiveController, useDocState } from "./hooks/useDoc";
 import { MenuBar } from "./components/shell/MenuBar";
@@ -325,31 +325,28 @@ function useDiskWatch() {
   }, []);
 }
 
+function TabDropOverlay() {
+  const t = useT();
+  const overlay = useWindows((s) => s.dropOverlay);
+  if (!overlay) return null;
+  return (
+    <div className="tab-drop-overlay" aria-hidden="true">
+      <div className="tab-drop-banner">
+        <AppWindow size={16} />
+        <span>{t("tabs.dropHere", { name: overlay.title })}</span>
+      </div>
+    </div>
+  );
+}
+
 function useCloseHandler() {
   useEffect(() => {
-    let closing = false;
     let unlisten: (() => void) | null = null;
     const win = getCurrentWindow();
     win
       .onCloseRequested(async (event) => {
         event.preventDefault();
-        if (closing) return;
-        closing = true;
-        try {
-          if (!(await confirmQuit())) return;
-          const s = useSettings.getState();
-          if (s.settings.general.startup !== "home") await saveSession(sessionPaths());
-          const controllers = allControllers();
-          for (const c of controllers) c.saveViewState();
-          // Changes were saved or explicitly discarded: recovery snapshots are obsolete.
-          await Promise.all([s.flush(), flushLibrary(), ...controllers.map((c) => c.discardRecovery())]);
-          await win.destroy();
-        } catch (err) {
-          log.error("close failed", err);
-          await win.destroy();
-        } finally {
-          closing = false;
-        }
+        await closeCurrentWindow();
       })
       .then((fn) => (unlisten = fn))
       .catch((err) => log.warn("close handler unavailable", err));
@@ -401,6 +398,7 @@ export function App() {
       <DialogHost />
       <BusyOverlay />
       <DropOverlay />
+      <TabDropOverlay />
       <Toasts />
       <TooltipHost />
       <DuotoneFilter />

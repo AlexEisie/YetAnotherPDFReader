@@ -1,8 +1,8 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Permissions for the main reader window.",
-  "windows": ["main"],
+  "description": "Permissions for all reader windows.",
+  "windows": ["main", "win-*"],
   "permissions": [
     "core:default",
     "core:window:allow-set-title",
@@ -14,6 +14,7 @@
     "core:window:allow-destroy",
     "core:window:allow-set-fullscreen",
     "core:window:allow-is-fullscreen",
+    "core:window:allow-is-maximized",
     "core:window:allow-set-always-on-top",
     "core:window:allow-request-user-attention",
     "core:webview:allow-set-webview-zoom",

@@ -55,7 +55,7 @@ export interface BaseCommand extends CommandBase {
   after: BaseState;
 }
 
-interface DeletionCommand extends CommandBase {
+export interface DeletionCommand extends CommandBase {
   type: "deletion";
   before: DeletionState;
   after: DeletionState;
@@ -193,6 +193,25 @@ export class History {
     this.undoStack = [];
     this.redoStack = [];
     this.savedSeq = 0;
+    this.emit();
+  }
+
+  /** Export stacks and saved sequence for lossless cross-window tab transfer. */
+  exportState(): { undoStack: Command[]; redoStack: Command[]; seq: number; savedSeq: number } {
+    return {
+      undoStack: [...this.undoStack],
+      redoStack: [...this.redoStack],
+      seq: this.seq,
+      savedSeq: this.savedSeq,
+    };
+  }
+
+  /** Restore previously exported stacks. */
+  importState(data: { undoStack: Command[]; redoStack: Command[]; seq: number; savedSeq: number }): void {
+    this.undoStack = [...data.undoStack];
+    this.redoStack = [...data.redoStack];
+    this.seq = data.seq;
+    this.savedSeq = data.savedSeq;
     this.emit();
   }
 }

@@ -14,26 +14,20 @@ mod ocr;
 mod portable;
 mod session;
 mod store;
+mod windows;
 
-use parking_lot::Mutex;
-use serde::Serialize;
 use session::Sessions;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
 use store::Store;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::Manager;
 use tauri_plugin_window_state::StateFlags;
-
-/// Event emitted to the main window when the OS asks us to open files while running.
-pub const OPEN_FILES_EVENT: &str = "app://open-files";
+use windows::{NewWindowOptions, WindowManager};
 
 pub struct AppState {
     pub sessions: Arc<Sessions>,
     pub store: Arc<Store>,
-    pending_files: Mutex<Vec<String>>,
-    ready: AtomicBool,
+    pub windows: WindowManager,
 }
 
 impl AppState {
@@ -41,31 +35,9 @@ impl AppState {
         Self {
             sessions: Arc::new(Sessions::default()),
             store: Arc::new(Store::new(store_dir)),
-            pending_files: Mutex::new(Vec::new()),
-            ready: AtomicBool::new(false),
+            windows: WindowManager::default(),
         }
     }
-
-    pub fn mark_ready(&self) {
-        self.ready.store(true, Ordering::SeqCst);
-    }
-
-    pub fn is_ready(&self) -> bool {
-        self.ready.load(Ordering::SeqCst)
-    }
-
-    pub fn take_pending_files(&self) -> Vec<String> {
-        std::mem::take(&mut *self.pending_files.lock())
-    }
-
-    fn queue_files(&self, files: Vec<String>) {
-        self.pending_files.lock().extend(files);
-    }
-}
-
-#[derive(Clone, Serialize)]
-struct OpenFilesPayload {
-    files: Vec<String>,
 }
 
 /// Keep only arguments that point at existing files, resolved against `cwd`.
@@ -97,50 +69,6 @@ fn normalize(path: &Path) -> PathBuf {
         }
     }
     out
-}
-
-/// Deliver files to the front-end: immediately via an event when it is listening, otherwise
-/// queued until it calls `app_ready` / `app_take_pending_files`.
-fn deliver_files(app: &AppHandle, files: Vec<String>) {
-    if files.is_empty() {
-        return;
-    }
-    let state = app.state::<AppState>();
-    if state.is_ready() {
-        if let Err(err) = app.emit_to("main", OPEN_FILES_EVENT, OpenFilesPayload { files: files.clone() }) {
-            log::error!("failed to forward files to the window: {err}");
-            state.queue_files(files);
-        }
-    } else {
-        state.queue_files(files);
-    }
-}
-
-fn focus_main_window(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.show();
-        let _ = window.unminimize();
-        let _ = window.set_focus();
-    }
-}
-
-/// Keep WebView2's built-in Ctrl+wheel / Ctrl+± zoom controls disabled while leaving pinch
-/// gestures enabled so Windows precision-touchpad pinch reaches the document as synthetic
-/// `wheel` (`ctrlKey: true`) events.
-#[cfg(target_os = "windows")]
-fn disable_webview_zoom_controls(window: &tauri::WebviewWindow) {
-    if let Err(err) = window.with_webview(|wv| unsafe {
-        let res = wv
-            .controller()
-            .CoreWebView2()
-            .and_then(|core| core.Settings())
-            .and_then(|settings| settings.SetIsZoomControlEnabled(false));
-        if let Err(err) = res {
-            log::warn!("failed to disable WebView2 zoom controls: {err}");
-        }
-    }) {
-        log::warn!("failed to access WebView2 settings: {err}");
-    }
 }
 
 /// Never let the webview navigate away from the application (e.g. a link inside a PDF that
@@ -181,14 +109,22 @@ pub fn run() {
 
     let log_level = if cfg!(debug_assertions) { log::LevelFilter::Debug } else { log::LevelFilter::Info };
 
-    let app = tauri::Builder::default()
+    let isolated = portable::is_isolated_test();
+    let mut builder = tauri::Builder::default();
+    if !isolated {
         // Must be registered first so a second launch is forwarded before anything else runs.
-        .plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
             let files = files_from_args(argv.into_iter().skip(1), Path::new(&cwd));
             log::info!("second instance forwarded {} file(s)", files.len());
-            deliver_files(app, files);
-            focus_main_window(app);
-        }))
+            if files.is_empty() {
+                windows::focus_preferred_window(app);
+            } else {
+                windows::deliver_files(app, files);
+            }
+        }));
+    }
+
+    builder = builder
         .plugin(
             tauri_plugin_log::Builder::new()
                 .level(log_level)
@@ -204,38 +140,35 @@ pub fn run() {
         )
         .plugin(navigation_guard())
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_opener::init())
-        .plugin(
+        .plugin(tauri_plugin_opener::init());
+
+    if !isolated {
+        builder = builder.plugin(
             tauri_plugin_window_state::Builder::default()
                 // Visibility is controlled by the front-end (window starts hidden to avoid a
-                // white flash, then `app_ready` shows it).
+                // white flash, then `app_ready` shows it). Only persist the primary window's
+                // geometry so secondary windows don't pollute `.window-state.json`.
                 .with_state_flags(StateFlags::all() & !StateFlags::VISIBLE)
+                .with_filter(|label| label == "main")
                 .build(),
-        )
+        );
+    }
+
+    let app = builder
         .setup(|app| {
             let data_dir = portable::data_dir(app.handle())?;
             app.manage(AppState::new(data_dir.join("store")));
 
             let cwd = std::env::current_dir().unwrap_or_default();
             let files = files_from_args(std::env::args().skip(1), &cwd);
-            app.state::<AppState>().queue_files(files);
 
-            // Create the main window here so Windows can enable WebView2 pinch zoom before the
-            // initial navigation (wry ties SetIsPinchZoomEnabled to zoom_hotkeys_enabled, and
-            // IsPinchZoomEnabled only takes effect starting on the next navigation).
-            if let Some(config) = app.config().app.windows.first().cloned() {
-                #[allow(unused_mut)]
-                let mut builder = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?;
-                #[cfg(target_os = "windows")]
-                {
-                    builder = builder.zoom_hotkeys_enabled(true);
-                }
-                let window = builder.build()?;
-                #[cfg(target_os = "windows")]
-                disable_webview_zoom_controls(&window);
-                #[cfg(not(target_os = "windows"))]
-                let _ = window;
-            }
+            // Create the primary window via the shared helper so Windows enables WebView2 pinch
+            // zoom before initial navigation and all windows share uniform event wiring.
+            windows::create_reader_window(
+                app.handle(),
+                NewWindowOptions { files, is_primary: true, ..Default::default() },
+            )
+            .map_err(|e| std::io::Error::other(e.to_string()))?;
 
             log::info!(
                 "YetAnotherPDFReader {} starting ({} {})",
@@ -246,19 +179,6 @@ pub fn run() {
             if let Some(root) = portable::root() {
                 log::info!("portable mode, data in {}", root.display());
             }
-
-            // Safety net: if the front-end failed to boot, still show the window so the user
-            // is not left with an invisible process.
-            let handle = app.handle().clone();
-            std::thread::spawn(move || {
-                std::thread::sleep(Duration::from_secs(6));
-                if !handle.state::<AppState>().is_ready() {
-                    log::warn!("front-end did not report ready in time; showing the window anyway");
-                    if let Some(window) = handle.get_webview_window("main") {
-                        let _ = window.show();
-                    }
-                }
-            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -290,6 +210,19 @@ pub fn run() {
             commands::app_take_pending_files,
             commands::app_log,
             commands::app_open_folder,
+            commands::window_open_new,
+            commands::window_list,
+            commands::window_count,
+            commands::tab_transfer_put,
+            commands::tab_transfer_take,
+            commands::tab_transfer_cancel,
+            commands::tab_detach_to_new_window,
+            commands::tab_transfer_to_window,
+            commands::tab_transfer_complete,
+            commands::tab_drag_update,
+            commands::tab_drag_end,
+            commands::app_request_exit,
+            commands::app_exit_reply,
         ])
         .build(tauri::generate_context!())
         .expect("failed to build the Tauri application");
@@ -303,7 +236,7 @@ pub fn run() {
                 .filter_map(|u| u.to_file_path().ok())
                 .map(|p| p.display().to_string())
                 .collect();
-            deliver_files(app, files);
+            windows::deliver_files(app, files);
         }
         if let tauri::RunEvent::Exit = event {
             let open = app.state::<AppState>().sessions.len();

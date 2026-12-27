@@ -25,6 +25,7 @@ async function call<T>(cmd: string, args?: Parameters<typeof invoke>[1]): Promis
 }
 
 const encoder = new TextEncoder();
+const decoder = new TextDecoder();
 
 export function encodeFrame(meta: unknown, blobs: Uint8Array[]): Uint8Array {
   const metaBytes = encoder.encode(JSON.stringify(meta));
@@ -42,6 +43,33 @@ export function encodeFrame(meta: unknown, blobs: Uint8Array[]): Uint8Array {
     offset += b.length;
   }
   return out;
+}
+
+export function decodeFrame<T>(raw: ArrayBuffer | Uint8Array): { meta: T; blobs: Uint8Array[] } {
+  const bytes = raw instanceof Uint8Array ? raw : new Uint8Array(raw);
+  if (bytes.byteLength < 8) throw new Error("malformed frame: truncated header");
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const metaLen = view.getUint32(0, true);
+  const blobCount = view.getUint32(4, true);
+  if (blobCount > 4096) throw new Error("malformed frame: too many blobs");
+  let offset = 8;
+  if (offset + blobCount * 8 > bytes.byteLength) throw new Error("malformed frame: truncated blob table");
+  const lengths: number[] = [];
+  for (let i = 0; i < blobCount; i++) {
+    lengths.push(Number(view.getBigUint64(offset, true)));
+    offset += 8;
+  }
+  if (offset + metaLen > bytes.byteLength) throw new Error("malformed frame: truncated metadata");
+  const meta = JSON.parse(decoder.decode(bytes.subarray(offset, offset + metaLen))) as T;
+  offset += metaLen;
+  const blobs: Uint8Array[] = [];
+  for (const len of lengths) {
+    if (offset + len > bytes.byteLength) throw new Error("malformed frame: truncated blob");
+    blobs.push(bytes.slice(offset, offset + len));
+    offset += len;
+  }
+  if (offset !== bytes.byteLength) throw new Error("malformed frame: trailing bytes");
+  return { meta, blobs };
 }
 
 export interface DocInfo {
@@ -90,6 +118,28 @@ export interface AppInfo {
   launchFiles: string[];
   /** `portable`, `appimage`, `deb`, `rpm` or `installer` (chooses the update download). */
   installKind: string;
+  /** Tauri label of this window (`"main"` or `"win-N"`). */
+  windowLabel: string;
+  /** True only for the initial startup window. */
+  isPrimary: boolean;
+  /** One-shot tab transfer staged for this newly created window. */
+  launchTransferId: string | null;
+  /** Label of the source window that initiated `launchTransferId`. */
+  launchTransferSource: string | null;
+}
+
+export interface WindowSummary {
+  label: string;
+  title: string;
+}
+
+export interface DragProbeResult {
+  targetWindow: string | null;
+  targetLocalX: number | null;
+  targetLocalY: number | null;
+  cursorX: number;
+  cursorY: number;
+  outsideSource: boolean;
 }
 
 export const api = {
@@ -168,6 +218,43 @@ export const api = {
   appTakePendingFiles: () => call<string[]>("app_take_pending_files"),
   appLog: (level: "error" | "warn" | "info" | "debug", message: string) => call<void>("app_log", { level, message }),
   appOpenFolder: (kind: "data" | "logs") => call<void>("app_open_folder", { kind }),
+  appRequestExit: () => call<void>("app_request_exit"),
+  appExitReply: (requestId: string, proceed: boolean) => call<void>("app_exit_reply", { requestId, proceed }),
+
+  // Multi-window & cross-window tab transfer --------------------------------------------------
+  windowOpenNew: (files: string[] = []) => call<string>("window_open_new", { files }),
+  windowList: () => call<WindowSummary[]>("window_list"),
+  windowCount: () => call<number>("window_count"),
+  tabTransferPut: (meta: unknown, blobs: Uint8Array[]) => call<string>("tab_transfer_put", encodeFrame(meta, blobs)),
+  tabTransferTake: <T>(transferId: string) =>
+    call<ArrayBuffer>("tab_transfer_take", { transferId }).then((buf) => decodeFrame<T>(buf)),
+  tabTransferCancel: (transferId: string) => call<void>("tab_transfer_cancel", { transferId }),
+  tabDetachToNewWindow: (transferId: string, cursorX: number | null = null, cursorY: number | null = null) =>
+    call<string>("tab_detach_to_new_window", { transferId, cursorX, cursorY }),
+  tabTransferToWindow: (
+    targetLabel: string,
+    transferId: string,
+    insertIndex: number | null = null,
+    dropPoint: { x: number; y: number } | null = null,
+  ) =>
+    call<void>("tab_transfer_to_window", {
+      targetLabel,
+      transferId,
+      insertIndex,
+      dropX: dropPoint?.x ?? null,
+      dropY: dropPoint?.y ?? null,
+    }),
+  tabTransferComplete: (sourceWindow: string, transferId: string, accepted: boolean) =>
+    call<void>("tab_transfer_complete", { sourceWindow, transferId, accepted }),
+  tabDragUpdate: (title: string, clientX: number, clientY: number, allowTargetMatch: boolean) =>
+    call<DragProbeResult>("tab_drag_update", { title, clientX, clientY, allowTargetMatch }),
+  tabDragEnd: () => call<void>("tab_drag_end"),
 };
 
 export const OPEN_FILES_EVENT = "app://open-files";
+export const STORE_CHANGED_EVENT = "app://store-changed";
+export const TAB_TRANSFER_ACCEPT_EVENT = "app://tab-transfer-accept";
+export const TAB_TRANSFER_ACK_EVENT = "app://tab-transfer-ack";
+export const TAB_DRAG_OVER_EVENT = "app://tab-drag-over";
+export const TAB_DRAG_LEAVE_EVENT = "app://tab-drag-leave";
+export const APP_EXIT_REQUEST_EVENT = "app://exit-request";

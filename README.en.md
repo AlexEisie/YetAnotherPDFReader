@@ -6,7 +6,7 @@
 
 <p align="center">
   <b>A fast, lightweight, open-source PDF reader for the desktop</b><br>
-  Tabs · comments &amp; signatures · page organizer &amp; merging · watermarks &amp; passwords · offline OCR · night reading · region snapshots — in a ~15 MB installer that works fully offline, no account needed.
+  Tabs &amp; multi-window · comments &amp; signatures · page organizer &amp; merging · watermarks &amp; passwords · offline OCR · night reading · region snapshots — in a ~15 MB installer that works fully offline, no account needed.
 </p>
 
 <div align="center">
@@ -44,7 +44,7 @@
 ## 📥 Download
 
 > [!TIP]
-> **New in v0.4.0**: an in-app user guide (`F1`), update checks (optionally daily / weekly, off by default), and a short "what's new" after each update. v0.3.0 added offline text recognition (OCR); v0.2.0 added the page organizer, merging and splitting, watermarks, password protection and Linux builds. See the [changelog](CHANGELOG.md#english).
+> **New in v0.5.0**: multi-window support (open new windows or open PDFs in a new window from the start page, recent list and File menu; detach tabs via context menu or drag-out and merge across windows losslessly), plus a fix for dark/night-mode text colour fringes on external displays. See the [changelog](CHANGELOG.md#english).
 
 Get the latest version from [Releases](https://github.com/AlexEisie/YetAnotherPDFReader/releases/latest) (from v0.4.2 on, file names include the platform and architecture):
 
@@ -361,6 +361,7 @@ npm run test:ui                  # UI smoke test with screenshots
 npm run test:editing             # end-to-end: organizer, combining pictures and PDFs, watermarks, encryption
 npm run test:delete              # real app deletion, bookmarks, page labels, undo, redo and file size
 npm run test:pinch               # real app touchpad pinch zoom, wheel modes and chrome zoom guard
+npm run test:windows             # real app multi-window creation, lossless tab tear-off and cross-window merge
 npm run test:ocr                 # end-to-end: scan suggestion, region and document OCR, find and save
 npm run test:help                # end-to-end: user guide and update check (faked new release, skipping, network errors)
 npm run test:release             # release build smoke test

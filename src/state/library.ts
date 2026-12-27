@@ -75,6 +75,8 @@ interface LibraryState {
   viewStates: Record<string, ViewStateEntry>;
   loaded: boolean;
   load: () => Promise<void>;
+  reloadRecentFromStore: () => Promise<void>;
+  mergeViewStatesFromStore: () => Promise<void>;
   addRecent: (entry: Omit<RecentEntry, "openedAt">, limit: number) => void;
   removeRecent: (path: string) => void;
   clearRecent: () => void;
@@ -134,6 +136,26 @@ export const useLibrary = create<LibraryState>((set, get) => ({
       viewStates: views.value && typeof views.value === "object" ? views.value : {},
       loaded: true,
     });
+  },
+
+  reloadRecentFromStore: async () => {
+    if (timers.has("recent")) return;
+    const read = await api.storeRead<unknown[]>("recent").catch(() => null);
+    if (!read || !Array.isArray(read.value)) return;
+    set({ recent: dedupeRecent(read.value.filter(isRecent)).slice(0, MAX_RECENT_HARD_LIMIT) });
+  },
+
+  mergeViewStatesFromStore: async () => {
+    const read = await api.storeRead<Record<string, ViewStateEntry>>("viewstates").catch(() => null);
+    if (!read || !read.value || typeof read.value !== "object") return;
+    const merged: Record<string, ViewStateEntry> = { ...get().viewStates };
+    for (const [k, incoming] of Object.entries(read.value)) {
+      const local = merged[k];
+      if (!local || (incoming && incoming.updatedAt > local.updatedAt)) {
+        merged[k] = incoming;
+      }
+    }
+    set({ viewStates: merged });
   },
 
   addRecent: (entry, limit) => {

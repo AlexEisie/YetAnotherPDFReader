@@ -4,6 +4,20 @@
 
 ## 简体中文
 
+### v0.5.0 — 多窗口与跨窗口标签页、修复深色模式文字彩边
+
+- **多窗口支持**：
+  - 起始页操作栏新增「在新窗口打开」与「新建窗口」按钮；「最近使用」文档卡片新增悬停快捷按钮与右键菜单「在新窗口打开」（同时支持 `Shift + 点击` 与中键在新窗口打开）。
+  - 「文件」菜单与命令面板新增「在新窗口中打开…」（`Ctrl+Alt+O`）、「新建窗口」（`Ctrl+Shift+N`）与「关闭窗口」；「退出」（`Ctrl+Q`）会依次确认所有窗口的未保存更改后再退出。
+  - 修改设置、最近文件列表、阅读位置和签名会在所有已打开窗口之间实时同步，外部打开的 PDF 自动路由到最近活跃的窗口。
+- **跨窗口标签页分离与合并**：
+  - 存在多个标签页时，右键标签可点击「在新窗口中打开」分离该标签页；已有多个窗口时还可通过右键「移至其他窗口」直接转入指定窗口。
+  - 将标签页拖出标签栏或窗口外松手即可在新窗口继续阅读（最大化窗口向下拖离标签栏同样支持，按 `Esc` 可取消）；将标签页拖到另一个 YAPR 窗口上方时实时显示外框提示与精确插入位置竖线，松手即转入对应窗口（若原窗口仅剩该标签页则自动关闭空窗口）。
+  - 跨窗口转移标签页无损保留当前页码、滚动位置、缩放比例、页面布局、旋转角度、侧边栏状态、已输入密码、未保存批注/表单/页面修改及撤销重做历史。
+- **修复深色与夜间模式在低 DPI 外接显示屏上的文字彩边**：
+  - 在深色（反色）、夜间（保留图像）、棕褐与自定义双色模式下，页面画布（含高倍放大图块与快照截图）自动切换为纯灰度抗锯齿渲染，彻底消除 Windows ClearType RGB 亚像素经 `invert() hue-rotate(180deg)` 反相后在文字边缘产生的橙红/青蓝彩边；普通浅色模式继续保留原生 ClearType 锐利度。
+  - 监听窗口在不同 DPI 缩放显示器间移动时的 `devicePixelRatio` 变化，自动按目标屏幕原生像素密度无闪烁重绘页面。
+
 ### v0.4.3 — 修复 Windows 触控板双指捏合缩放
 
 - 修复 [#2](https://github.com/AlexEisie/YetAnotherPDFReader/issues/2) 中 Windows 11 触控板双指捏合无法缩放 PDF 正文的问题：在 Windows 上创建主窗口时启用 WebView2 捏合手势传递（同时保持关闭 WebView2 自带的 Ctrl+滚轮与快捷键缩放），让触控板捏合手势正常缩放 PDF。
@@ -84,6 +98,20 @@
 - 安装版、MSI 和便携版。
 
 ## English
+
+### v0.5.0 — Multi-window tabs and dark-mode text fringing fix
+
+- **Multi-window support**:
+  - Added *Open in New Window* and *New Window* actions on the Start Page, plus a hover quick action, context menu (`Open in New Window`), and `Shift+click` / middle-click support on Recent document cards.
+  - Added *Open in New Window…* (`Ctrl+Alt+O`), *New Window* (`Ctrl+Shift+N`) and *Close Window* to the File menu and Command Palette; *Exit* (`Ctrl+Q`) prompts across all open windows with unsaved changes before quitting.
+  - Settings, recent files, view states and saved signatures now synchronise live across all open windows, and externally opened PDFs route to the most recently focused window.
+- **Cross-window tab tear-off & merging**:
+  - Right-click any tab when multiple tabs are open to choose *Open in New Window*, or choose *Move to Another Window* whenever another YAPR window is open.
+  - Drag a tab out of the tab bar or window bounds to continue reading it in a new window (including pulling down from a maximised window; press `Esc` to cancel), and drag a tab onto another YAPR window—with live drop overlay and exact tab-bar insertion indicator—to transfer it there (auto-closing the source window if it was its only tab).
+  - Cross-window transfers losslessly preserve page, scroll position, zoom, layout, rotation, sidebar state, unlocked passwords, unsaved annotations/forms/page edits and full undo/redo history.
+- **Fixed dark/night-mode text colour fringes on external displays**:
+  - Automatically switch PDF page canvases (including high-zoom detail tiles and page-coloured snapshots) to pure grayscale text antialiasing in Dark, Night, Sepia and Custom colour modes, eliminating the orange/cyan fringes caused when Windows ClearType RGB subpixel AA is reversed by `invert() hue-rotate(180deg)` while keeping native ClearType sharpness in Normal mode.
+  - Automatically re-render visible pages without flicker when a window moves between displays with different DPI scaling factors.
 
 ### v0.4.3 — Fix Windows touchpad pinch-to-zoom
 

@@ -10,6 +10,7 @@ import { createLogger } from "../lib/log";
 import { settings, useSettings } from "../settings/store";
 import { confirm, openDialog, setBusy, toast } from "../state/ui";
 import { openPaths } from "../state/tabs";
+import { openNewWindow } from "../state/windows";
 import type { DocumentController } from "./DocumentController";
 import { decodeImageBytes, IMAGE_EXTENSIONS, MAX_IMAGE_BYTES, mimeFromPath } from "../annotations/images";
 import type { StampImage } from "../annotations/model";
@@ -38,6 +39,13 @@ export async function openFileDialog(): Promise<void> {
   if (!selected) return;
   const paths = Array.isArray(selected) ? selected : [selected];
   if (paths.length) await openPaths(paths);
+}
+
+export async function openFileDialogInNewWindow(): Promise<void> {
+  const selected = await open({ multiple: true, directory: false, filters: PDF_FILTER, title: t("cmd.file.openInNewWindow") });
+  if (!selected) return;
+  const paths = Array.isArray(selected) ? selected : [selected];
+  if (paths.length) await openNewWindow(paths);
 }
 
 function suggestedSavePath(controller: DocumentController): string {

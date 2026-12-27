@@ -25,6 +25,12 @@ export interface PageColorStyle {
   restoreImages: boolean;
   /** Is the resulting page dark (affects UI accents such as selection colours)? */
   isDark: boolean;
+  /**
+   * Disable opaque-canvas LCD subpixel antialiasing (Windows ClearType) so colour filters such as
+   * `invert() hue-rotate(180deg)`, `sepia()` and duotone do not turn subpixel edges into inverted
+   * orange/cyan fringes or asymmetric stroke weights.
+   */
+  grayscaleTextAA: boolean;
 }
 
 export const DUOTONE_FILTER_ID = "yapr-duotone";
@@ -58,6 +64,7 @@ export function pageColorStyle(pc: Settings["pageColors"], darkTheme: boolean): 
         markupBlend: "multiply",
         restoreImages: false,
         isDark: true,
+        grayscaleTextAA: true,
       };
     case "night":
       return {
@@ -68,6 +75,7 @@ export function pageColorStyle(pc: Settings["pageColors"], darkTheme: boolean): 
         markupBlend: "multiply",
         restoreImages: true,
         isDark: true,
+        grayscaleTextAA: true,
       };
     case "sepia":
       return {
@@ -78,6 +86,7 @@ export function pageColorStyle(pc: Settings["pageColors"], darkTheme: boolean): 
         markupBlend: "multiply",
         restoreImages: false,
         isDark: false,
+        grayscaleTextAA: true,
       };
     case "green":
       return {
@@ -88,6 +97,7 @@ export function pageColorStyle(pc: Settings["pageColors"], darkTheme: boolean): 
         markupBlend: "multiply",
         restoreImages: false,
         isDark: false,
+        grayscaleTextAA: false,
       };
     case "custom": {
       const dark = luminance(pc.customBackground) < 0.4;
@@ -99,6 +109,7 @@ export function pageColorStyle(pc: Settings["pageColors"], darkTheme: boolean): 
         markupBlend: dark ? "screen" : "multiply",
         restoreImages: false,
         isDark: dark,
+        grayscaleTextAA: true,
       };
     }
     default:
@@ -110,6 +121,7 @@ export function pageColorStyle(pc: Settings["pageColors"], darkTheme: boolean): 
         markupBlend: "multiply",
         restoreImages: false,
         isDark: false,
+        grayscaleTextAA: false,
       };
   }
 }

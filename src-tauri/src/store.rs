@@ -9,6 +9,7 @@
 
 use crate::error::{AppError, AppResult};
 use crate::fsutil::{self, WriteOptions};
+use parking_lot::Mutex;
 use serde::Serialize;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -18,6 +19,9 @@ const MAX_ENTRY_BYTES: u64 = 32 * 1024 * 1024;
 
 pub struct Store {
     dir: PathBuf,
+    /// Serialises concurrent store access across multiple reader windows so atomic rename/backup
+    /// pairs never race with each other.
+    io_lock: Mutex<()>,
 }
 
 #[derive(Debug, Serialize)]
@@ -53,7 +57,7 @@ fn parse(path: &Path) -> Option<Result<Value, ()>> {
 
 impl Store {
     pub fn new(dir: PathBuf) -> Self {
-        Self { dir }
+        Self { dir, io_lock: Mutex::new(()) }
     }
 
     pub fn dir(&self) -> &Path {
@@ -66,6 +70,7 @@ impl Store {
 
     pub fn read(&self, name: &str) -> AppResult<StoreRead> {
         validate_name(name)?;
+        let _guard = self.io_lock.lock();
         let primary = self.path(name);
         match parse(&primary) {
             None => Ok(StoreRead { value: None, recovered: false }),
@@ -88,6 +93,7 @@ impl Store {
 
     pub fn write(&self, name: &str, value: &Value) -> AppResult<()> {
         validate_name(name)?;
+        let _guard = self.io_lock.lock();
         std::fs::create_dir_all(&self.dir).map_err(|e| AppError::from_io(e, &self.dir))?;
         let data = serde_json::to_vec_pretty(value)?;
         if data.len() as u64 > MAX_ENTRY_BYTES {
@@ -98,6 +104,7 @@ impl Store {
 
     pub fn remove(&self, name: &str) -> AppResult<()> {
         validate_name(name)?;
+        let _guard = self.io_lock.lock();
         for path in [self.path(name), fsutil::backup_path(&self.path(name))] {
             if path.exists() {
                 std::fs::remove_file(&path).map_err(|e| AppError::from_io(e, &path))?;

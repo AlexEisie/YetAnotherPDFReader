@@ -22,7 +22,10 @@ export interface PageLayers {
   ui: HTMLDivElement;
 }
 
-type PatchedPageView = PageViewLike & { __yaprPatched?: boolean };
+type PatchedPageView = PageViewLike & {
+  __yaprPatched?: boolean;
+  _getRenderingContext?: (canvas: HTMLCanvasElement, ...args: unknown[]) => unknown;
+};
 
 function makeLayer(className: string): HTMLDivElement {
   const div = document.createElement("div");
@@ -37,9 +40,13 @@ export class PageLayerManager {
   private snapshot: number[] = [];
   private pendingEmit = false;
 
-  constructor(private readonly viewer: ViewerLike) {}
+  constructor(
+    private readonly viewer: ViewerLike,
+    private readonly useGrayscaleTextAA: () => boolean = () => false,
+    private readonly enableHWA: () => boolean = () => true,
+  ) {}
 
-  /** Wrap `reset` of every page view so layers are re-attached right after pdf.js clears a page. */
+  /** Wrap `reset` and `_getRenderingContext` of every page view. */
   patchPageViews(): void {
     for (let i = 0; i < this.viewer.pagesCount; i++) {
       const view = this.viewer.getPageView(i) as PatchedPageView | undefined;
@@ -51,6 +58,18 @@ export class PageLayerManager {
         // Only pages that were rendered before own layers; others get them on "pagerender".
         if (this.layers.has(view.id)) this.attach(view);
       };
+      const origCtx = view._getRenderingContext?.bind(view);
+      if (origCtx) {
+        view._getRenderingContext = (canvas, ...args) => {
+          // Pre-create a transparent 2D context when a colour filter is active so Skia/DirectWrite
+          // uses pure grayscale antialiasing instead of Windows ClearType RGB subpixel fringes
+          // (which `invert() hue-rotate(180deg)` reverses into orange/cyan fringes on dark pages).
+          if (this.useGrayscaleTextAA() && canvas) {
+            canvas.getContext("2d", { alpha: true, willReadFrequently: !this.enableHWA() });
+          }
+          return origCtx(canvas, ...args);
+        };
+      }
       view.__yaprPatched = true;
     }
   }

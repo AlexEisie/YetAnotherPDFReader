@@ -7,7 +7,6 @@
  */
 import { StrictMode, Component, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { listen } from "@tauri-apps/api/event";
 import "pdfjs-dist/web/pdf_viewer.css";
 import "./styles/tokens.css";
 import "./styles/base.css";
@@ -18,17 +17,18 @@ import "./styles/annotations.css";
 import "./styles/settings.css";
 import "./styles/organize.css";
 import { App } from "./App";
-import { api, OPEN_FILES_EVENT } from "./lib/ipc";
+import { api } from "./lib/ipc";
 import { createLogger, installGlobalErrorHandlers } from "./lib/log";
 import { useSettings, onSettingsChange, settings } from "./settings/store";
 import { systemLocale, t, useI18n } from "./i18n";
 import { loadSession, useLibrary } from "./state/library";
 import { useSignatures } from "./state/signatures";
-import { openPaths, activateTab, activeController } from "./state/tabs";
+import { openPaths, activateTab, activeController, useTabs } from "./state/tabs";
+import { acceptIncomingTransfer, closeCurrentWindow, detachTabToNewWindow, initWindowEvents, moveTabToWindow, openNewWindow } from "./state/windows";
 import { openDialog, toast } from "./state/ui";
 import { autoCheckForUpdates } from "./state/updater";
 import { showWhatsNewAfterUpdate } from "./state/whatsNew";
-import { setAppInfo } from "./state/app";
+import { appInfo, setAppInfo } from "./state/app";
 
 const log = createLogger("boot");
 
@@ -96,14 +96,19 @@ async function boot() {
   if (status === "recovered") toast("warning", t("toast.settingsRecovered"));
   if (status === "reset") toast("warning", t("toast.settingsReset"));
 
-  await listen<{ files: string[] }>(OPEN_FILES_EVENT, (event) => {
-    if (event.payload.files.length) void openPaths(event.payload.files);
-  });
+  await initWindowEvents();
 
   if (import.meta.env.DEV) {
     // Debug handle for automated end-to-end tests (dev builds only).
     (window as unknown as { yaprDebug: unknown }).yaprDebug = {
       active: activeController,
+      tabs: () => useTabs.getState(),
+      windowLabel: () => appInfo()?.windowLabel ?? "main",
+      openPaths,
+      openNewWindow,
+      closeWindow: () => closeCurrentWindow(),
+      detachTab: detachTabToNewWindow,
+      moveTabToWindow,
       openDialog,
       setSetting: (path: string, value: unknown) => useSettings.getState().set(path, value),
       settings: () => useSettings.getState().settings,
@@ -114,15 +119,28 @@ async function boot() {
 
   const info = await api.appReady();
   setAppInfo(info);
-  showWhatsNewAfterUpdate();
-  // Automatic update check (off unless enabled in the settings), after start-up settles.
-  setTimeout(() => void autoCheckForUpdates(), 6000);
-  log.info(`ready (v${info.version}, ${info.platform})`);
+  log.info(`ready (v${info.version}, ${info.platform}, window=${info.windowLabel}, primary=${info.isPrimary})`);
+
+  if (info.isPrimary) {
+    showWhatsNewAfterUpdate();
+    // Automatic update check (off unless enabled in the settings), after start-up settles.
+    setTimeout(() => void autoCheckForUpdates(), 6000);
+  }
+
+  if (info.launchTransferId) {
+    await acceptIncomingTransfer(info.launchTransferId, info.launchTransferSource);
+    return;
+  }
 
   if (info.launchFiles.length) {
     await openPaths(info.launchFiles);
     return;
   }
+
+  if (!info.isPrimary) {
+    return;
+  }
+
   const startup = settings().general.startup;
   if (startup === "restore") {
     const session = await loadSession();

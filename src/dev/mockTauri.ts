@@ -217,7 +217,21 @@ async function handle(cmd: string, args: any): Promise<unknown> {
       localStorage.removeItem(store(args.name));
       return null;
     case "app_ready":
-      return { version: "0.4.3-dev", platform: "browser", arch: "x86_64", debug: true, dataDir: "(localStorage)", logDir: "(console)", userName: "Tester", launchFiles: [], installKind: "installer" };
+      return {
+        version: "0.5.0-dev",
+        platform: "browser",
+        arch: "x86_64",
+        debug: true,
+        dataDir: "(localStorage)",
+        logDir: "(console)",
+        userName: "Tester",
+        launchFiles: [],
+        installKind: "installer",
+        windowLabel: "main",
+        isPrimary: true,
+        launchTransferId: null,
+        launchTransferSource: null,
+      };
     case "app_take_pending_files":
       return [];
     case "app_log":
@@ -225,6 +239,28 @@ async function handle(cmd: string, args: any): Promise<unknown> {
     case "app_open_folder":
       console.info("[mock] open folder", args.kind);
       return null;
+    case "app_request_exit":
+    case "app_exit_reply":
+    case "tab_drag_end":
+    case "tab_transfer_cancel":
+    case "tab_transfer_complete":
+      return null;
+    case "window_open_new":
+      console.info("[mock] window_open_new", args.files);
+      return "win-mock";
+    case "window_list":
+      return [];
+    case "window_count":
+      return 1;
+    case "tab_drag_update":
+      return {
+        targetWindow: null,
+        targetLocalX: null,
+        targetLocalY: null,
+        cursorX: args.clientX ?? 0,
+        cursorY: args.clientY ?? 0,
+        outsideSource: false,
+      };
     case "plugin:dialog|open": {
       const files = pendingOpen;
       pendingOpen = [`${SAMPLE_DIR}sample.pdf`];

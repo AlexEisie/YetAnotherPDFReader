@@ -5,6 +5,7 @@
  */
 import { create } from "zustand";
 import { DocumentController } from "../document/DocumentController";
+import type { TabTransferMeta } from "../document/transfer";
 import { pathKey } from "./library";
 import { settings, useSettings } from "../settings/store";
 import { saveController } from "../document/fileActions";
@@ -124,7 +125,37 @@ function openTab(path: string): string {
   return id;
 }
 
-async function destroyTab(id: string, discardRecovery = true): Promise<void> {
+/** Insert a tab received from another window without applying replace/dedupe heuristics. */
+export function openTransferredTab(
+  meta: TabTransferMeta,
+  blobs: Uint8Array[],
+  insertIndex: number | null = null,
+): string {
+  const id = `tab-${++tabCounter}-${Date.now().toString(36)}`;
+  const controller = new DocumentController(id, meta.path);
+  controllers.set(id, controller);
+  const state = useTabs.getState();
+  const tabs = [...state.tabs];
+  const at =
+    insertIndex !== null && Number.isFinite(insertIndex)
+      ? Math.max(0, Math.min(tabs.length, Math.round(insertIndex)))
+      : tabs.length;
+  tabs.splice(at, 0, { id, path: meta.path });
+  useTabs.setState({ tabs });
+  activateTab(id);
+
+  void controller.openFromTransfer(meta, blobs).then(() => {
+    if (controller.state.status === "cancelled") void destroyTab(id, false, false);
+  });
+  return id;
+}
+
+/** Silently remove a tab that has already been accepted by another window. */
+export async function removeTransferredTab(id: string): Promise<void> {
+  await destroyTab(id, false, false);
+}
+
+async function destroyTab(id: string, discardRecovery = true, recordClosed = true): Promise<void> {
   const controller = controllers.get(id);
   const state = useTabs.getState();
   const index = state.tabs.findIndex((tab) => tab.id === id);
@@ -132,7 +163,10 @@ async function destroyTab(id: string, discardRecovery = true): Promise<void> {
   const tabs = state.tabs.filter((tab) => tab.id !== id);
   let activeId = state.activeId;
   if (activeId === id) activeId = tabs[Math.min(index, tabs.length - 1)]?.id ?? null;
-  const closed = controller && controller.state.status === "ready" ? [...state.closed, controller.filePath].slice(-20) : state.closed;
+  const closed =
+    recordClosed && controller && controller.state.status === "ready"
+      ? [...state.closed, controller.filePath].slice(-20)
+      : state.closed;
   useTabs.setState({ tabs, activeId, closed });
   getController(activeId)?.resume();
   const timer = suspendTimers.get(id);
